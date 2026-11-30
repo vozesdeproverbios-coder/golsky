@@ -385,28 +385,37 @@ async function carregarVideos(url, env) {
     const cached = await cache.match(videoKey);
     if (cached) return cached;
 
-    const canais = [
-      "@fcbarcelona",
-      "@realmadrid",
-      "@flamengo",
-      "@palmeiras",
-      "@corinthians",
-      "@saopaulofc",
-      "@santosfc",
-      "@LiverpoolFC",
-      "@mancity",
-      "@ManchesterUnited",
-      "@Arsenal",
-      "@ChelseaFC",
-      "@PSG",
-      "@FCBayern",
-      "@juventus",
-      "@LaLiga",
-      "@premierleague",
-      "@Bundesliga",
-      "@seriea",
-      "@CONMEBOL"
-    ];
+    
+const canais = [
+  // FUTEBOL BRASILEIRO
+  "@geglobo",
+  "@CazeTV",
+  "@sportv",
+  "@ESPNBrasil",
+  "@flamengo",
+  "@palmeiras",
+  "@corinthians",
+  "@saopaulofc",
+  "@santosfc",
+  "@mirassolfc",
+
+  // FUTEBOL INTERNACIONAL
+  "@fcbarcelona",
+  "@realmadrid",
+  "@LiverpoolFC",
+  "@mancity",
+  "@ManchesterUnited",
+  "@Arsenal",
+  "@ChelseaFC",
+  "@PSG",
+  "@FCBayern",
+  "@juventus",
+  "@LaLiga",
+  "@premierleague",
+  "@Bundesliga",
+  "@seriea",
+  "@CONMEBOL"
+];
 
     async function consultar(endpoint, parametros) {
 
