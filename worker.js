@@ -1,6 +1,7 @@
 
 // GOLSKY WORKER 7.0
 // CONTROLE INTELIGENTE DE API
+// GOLSKY TV BRASIL E MUNDO
 
 const TIMEZONE = "America/Sao_Paulo";
 const CACHE_SECONDS = 1200;
@@ -48,7 +49,6 @@ export class GolskyControl {
     this.ctx = ctx;
     this.env = env;
     this.ocupado = false;
-
     this.sql = ctx.storage.sql;
 
     this.sql.exec(`
@@ -123,7 +123,6 @@ export class GolskyControl {
     }
 
     const entrada = await request.json();
-
     const tipo = entrada.tipo;
     const valor = String(entrada.valor || "");
 
@@ -364,7 +363,7 @@ export class GolskyControl {
   }
 }
 
-// GOLSKY TV MULTICLUBES
+// GOLSKY TV BRASIL E MUNDO
 
 async function carregarVideos(url, env) {
 
@@ -377,7 +376,7 @@ async function carregarVideos(url, env) {
   const cache = caches.default;
 
   const videoKey = new Request(
-    url.origin + "/api/cache-youtube-v4
+    url.origin + "/api/cache-youtube-v4"
   );
 
   try {
@@ -385,37 +384,39 @@ async function carregarVideos(url, env) {
     const cached = await cache.match(videoKey);
     if (cached) return cached;
 
-    
-const canais = [
-  // FUTEBOL BRASILEIRO
-  "@geglobo",
-  "@CazeTV",
-  "@sportv",
-  "@ESPNBrasil",
-  "@flamengo",
-  "@palmeiras",
-  "@corinthians",
-  "@saopaulofc",
-  "@santosfc",
-  "@mirassolfc",
+    const canais = [
 
-  // FUTEBOL INTERNACIONAL
-  "@fcbarcelona",
-  "@realmadrid",
-  "@LiverpoolFC",
-  "@mancity",
-  "@ManchesterUnited",
-  "@Arsenal",
-  "@ChelseaFC",
-  "@PSG",
-  "@FCBayern",
-  "@juventus",
-  "@LaLiga",
-  "@premierleague",
-  "@Bundesliga",
-  "@seriea",
-  "@CONMEBOL"
-];
+      // FUTEBOL BRASILEIRO
+
+      "@geglobo",
+      "@CazeTV",
+      "@sportv",
+      "@ESPNBrasil",
+      "@flamengo",
+      "@palmeiras",
+      "@corinthians",
+      "@saopaulofc",
+      "@santosfc",
+      "@mirassolfc",
+
+      // FUTEBOL INTERNACIONAL
+
+      "@fcbarcelona",
+      "@realmadrid",
+      "@LiverpoolFC",
+      "@mancity",
+      "@ManchesterUnited",
+      "@Arsenal",
+      "@ChelseaFC",
+      "@PSG",
+      "@FCBayern",
+      "@juventus",
+      "@LaLiga",
+      "@premierleague",
+      "@Bundesliga",
+      "@seriea",
+      "@CONMEBOL"
+    ];
 
     async function consultar(endpoint, parametros) {
 
@@ -448,9 +449,6 @@ const canais = [
 
     const listas = [];
 
-    // Lotes pequenos para evitar excesso
-    // de conexoes simultaneas.
-
     for (let i = 0; i < canais.length; i += 5) {
 
       const grupo = canais.slice(i, i + 5);
@@ -474,7 +472,7 @@ const canais = [
             "playlistItems", {
               part: "snippet,contentDetails",
               playlistId: playlist,
-              maxResults: "10"
+              maxResults: "20"
             }
           );
 
