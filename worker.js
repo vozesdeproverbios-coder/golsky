@@ -377,7 +377,7 @@ async function carregarVideos(url, env) {
   const cache = caches.default;
 
   const videoKey = new Request(
-    url.origin + "/api/cache-youtube-v3"
+    url.origin + "/api/cache-youtube-v4
   );
 
   try {
