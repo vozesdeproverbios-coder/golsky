@@ -3075,5 +3075,404 @@ atualizar();
 })();
 </script>
 <!-- FIM GOLSKY TV 12.0 - TRADUCAO -->
+
+<!-- GOLSKY TV 13.0 - CAMPEONATOS -->
+<style>
+#golsky-video-lista {
+  display: block;
+  max-height: 850px;
+  overflow-y: auto;
+}
+
+.gtv-liga {
+  margin: 12px 0;
+  border: 1px solid #344e70;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #15243b;
+}
+
+.gtv-liga summary {
+  background: #203550;
+  color: white;
+  padding: 15px;
+  cursor: pointer;
+}
+
+.gtv-liga.brasil summary {
+  background: #168447;
+}
+
+.gtv-liga-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fill,minmax(200px,1fr));
+  gap: 12px;
+  padding: 12px;
+}
+
+.gtv-liga[hidden],
+.gtv-liga .golsky-video-card[hidden] {
+  display: none !important;
+}
+
+.gtv-pais {
+  color: #39e58c;
+  font-size: 18px;
+  margin: 20px 0 10px;
+}
+
+@media(max-width:600px) {
+  .gtv-liga-grid {
+    grid-template-columns:
+      repeat(2,minmax(0,1fr));
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .gtv-liga-grid strong {
+    font-size: 12px;
+  }
+}
+</style>
+
+<script>
+(function(){
+
+const lista =
+document.getElementById("golsky-video-lista");
+
+if(!lista)return;
+
+const ligas = [
+
+["a","🇧🇷 Brasileirão Série A",true,
+ /\b(brasileirao|brasileiro|brasileiro serie a|brasileirao betano)\b/],
+
+["b","🇧🇷 Brasileirão Série B",true,
+ /\b(serie b|segunda divisao brasileira)\b/],
+
+["c","🇧🇷 Brasileirão Série C",true,
+ /\bserie c\b/],
+
+["d","🇧🇷 Brasileirão Série D",true,
+ /\bserie d\b/],
+
+["copa","🇧🇷 Copa do Brasil",true,
+ /\bcopa do brasil\b/],
+
+["estadual","🇧🇷 Campeonatos estaduais",true,
+ /\b(paulistao|carioca|mineiro|gauchao|baiano|paranaense|pernambucano|cearense|goiano|copa do nordeste)\b/],
+
+["liberta","🏆 Libertadores",false,
+ /\blibertadores\b/],
+
+["sula","🏆 Sul-Americana",false,
+ /\b(sul americana|sudamericana)\b/],
+
+["champions","🇪🇺 Champions League",false,
+ /\b(champions league|ucl|liga dos campeoes)\b/],
+
+["europa","🇪🇺 Europa League",false,
+ /\beuropa league\b/],
+
+["premier","🏴 Premier League",false,
+ /\bpremier league\b/],
+
+["laliga","🇪🇸 La Liga",false,
+ /\b(la liga|laliga)\b/],
+
+["bundesliga","🇩🇪 Bundesliga",false,
+ /\bbundesliga\b/],
+
+["italiano","🇮🇹 Campeonato Italiano",false,
+ /\b(serie a|campeonato italiano)\b/],
+
+["frances","🇫🇷 Campeonato Francês",false,
+ /\b(ligue 1|campeonato frances)\b/],
+
+["portugues","🇵🇹 Campeonato Português",false,
+ /\b(liga portugal|primeira liga|campeonato portugues)\b/]
+
+];
+
+const clubesBrasil =
+/\b(flamengo|palmeiras|corinthians|santos|mirassol|coritiba|cruzeiro|vasco|botafogo|fluminense|sao paulo|gremio|internacional|bahia|fortaleza|ceara|vitoria|chapecoense|bragantino|sport recife|atletico mineiro|atletico mg|athletico paranaense|remo|paysandu|goias|ponte preta|guarani|juventude|cuiaba|novorizontino|avai|criciuma|operario|america mg|vila nova|atletico go)\b/;
+
+function limpar(texto){
+
+return String(texto||"")
+.normalize("NFD")
+.replace(/[\u0300-\u036f]/g,"")
+.toLowerCase()
+.replace(/[^a-z0-9]+/g," ")
+.trim();
+
+}
+
+function classificar(card){
+
+const titulo = limpar(
+card.querySelector("strong")?.textContent
+);
+
+const canal = limpar(
+card.querySelector("p")?.textContent
+);
+
+const brasileiro =
+clubesBrasil.test(titulo) ||
+clubesBrasil.test(canal);
+
+const texto = titulo+" "+canal;
+
+for(const liga of ligas){
+
+if(!liga[3].test(texto))continue;
+
+if(liga[0]==="a" &&
+/\bserie [bcd]\b/.test(texto))continue;
+
+if(liga[0]==="italiano" && brasileiro){
+continue;
+}
+
+if(["b","c","d"].includes(liga[0]) &&
+!brasileiro &&
+!/\bbrasileir/.test(texto)){
+continue;
+}
+
+return liga;
+
+}
+
+if(brasileiro){
+
+return [
+"brasil-outros",
+"🇧🇷 Clubes brasileiros — outros vídeos",
+true
+];
+
+}
+
+return [
+"outros",
+"🌍 Outros vídeos e competições",
+false
+];
+
+}
+
+const ordem = [
+"a","b","c","d","copa","estadual",
+"brasil-outros","liberta","sula",
+"champions","europa","premier",
+"laliga","bundesliga","italiano",
+"frances","portugues","outros"
+];
+
+const fechadas = new Set();
+
+let organizando = false;
+
+function organizar(){
+
+if(organizando)return;
+
+const novos = Array.from(lista.children)
+.filter(el=>
+el.classList.contains("golsky-video-card")
+);
+
+if(!novos.length)return;
+
+organizando=true;
+
+const cards = Array.from(
+lista.querySelectorAll(".golsky-video-card")
+);
+
+const grupos = new Map();
+
+cards.forEach(card=>{
+
+const liga=classificar(card);
+
+if(!grupos.has(liga[0])){
+
+grupos.set(liga[0],{
+liga,
+cards:[]
+});
+
+}
+
+grupos.get(liga[0]).cards.push(card);
+
+});
+
+const fragment =
+document.createDocumentFragment();
+
+let brasilCriado=false;
+let mundoCriado=false;
+
+ordem.forEach(id=>{
+
+const grupo=grupos.get(id);
+
+if(!grupo)return;
+
+const [codigo,nome,brasil]=grupo.liga;
+
+if(brasil&&!brasilCriado){
+
+const titulo=document.createElement("h3");
+
+titulo.className="gtv-pais";
+titulo.dataset.regiao="brasil";
+titulo.textContent="🇧🇷 FUTEBOL BRASILEIRO";
+
+fragment.appendChild(titulo);
+brasilCriado=true;
+
+}
+
+if(!brasil&&!mundoCriado){
+
+const titulo=document.createElement("h3");
+
+titulo.className="gtv-pais";
+titulo.dataset.regiao="mundo";
+titulo.textContent="🌍 FUTEBOL INTERNACIONAL";
+
+fragment.appendChild(titulo);
+mundoCriado=true;
+
+}
+
+const section=document.createElement("details");
+
+section.className=
+"gtv-liga"+(brasil?" brasil":"");
+
+section.dataset.nome=nome;
+section.dataset.regiao=
+brasil?"brasil":"mundo";
+
+section.open=!fechadas.has(codigo);
+
+section.addEventListener("toggle",()=>{
+
+if(section.open){
+fechadas.delete(codigo);
+}else{
+fechadas.add(codigo);
+}
+
+});
+
+const summary=document.createElement("summary");
+
+summary.textContent=nome;
+
+const grid=document.createElement("div");
+
+grid.className="gtv-liga-grid";
+
+grupo.cards.forEach(card=>{
+grid.appendChild(card);
+});
+
+section.append(summary,grid);
+fragment.appendChild(section);
+
+});
+
+lista.replaceChildren(fragment);
+
+organizando=false;
+
+atualizarContagem();
+
+}
+
+function atualizarContagem(){
+
+let total=0;
+
+const regioes={
+brasil:0,
+mundo:0
+};
+
+lista.querySelectorAll(".gtv-liga")
+.forEach(section=>{
+
+const quantidade=Array.from(
+section.querySelectorAll(".golsky-video-card")
+).filter(card=>
+!card.hidden &&
+!card.classList.contains("gtv-data-oculta")
+).length;
+
+section.hidden=quantidade===0;
+
+section.querySelector("summary").textContent=
+section.dataset.nome+" • "+quantidade+" vídeo(s)";
+
+regioes[section.dataset.regiao]+=quantidade;
+
+total+=quantidade;
+
+});
+
+lista.querySelectorAll(".gtv-pais")
+.forEach(titulo=>{
+
+titulo.hidden=
+regioes[titulo.dataset.regiao]===0;
+
+});
+
+const resultado=document.getElementById(
+"gtv-resultado-data"
+);
+
+if(resultado){
+
+resultado.textContent=total
+?total+" vídeos nesta seleção."
+:"Nenhum vídeo disponível nesta seleção.";
+
+}
+
+}
+
+const observer=new MutationObserver(()=>{
+
+organizar();
+atualizarContagem();
+
+});
+
+observer.observe(lista,{
+childList:true
+});
+
+setInterval(()=>{
+
+organizar();
+atualizarContagem();
+
+},1000);
+
+organizar();
+
+})();
+</script>
+<!-- FIM GOLSKY TV 13.0 -->
 </body>
 </html>
