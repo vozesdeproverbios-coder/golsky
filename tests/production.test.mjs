@@ -62,6 +62,10 @@ test("32 pedidos de placar passam pela migração SQLite e compartilham uma cham
     assert.equal(control.consultasPendentes.size, 0);
     assert.ok(database.prepare("SELECT ultimaPrimaria FROM controle").get().ultimaPrimaria > 0);
     assert.equal(database.prepare("SELECT consultas FROM controle").get().consultas, 1);
+    const status = await (await control.fetch(new Request("https://golsky.internal/status"))).json();
+    assert.equal(status.provedor.resultado, "sucesso");
+    assert.equal(status.provedor.http, 200);
+    assert.ok(Date.parse(status.provedor.ultimoSucessoEm) >= Date.parse(status.provedor.ultimaTentativaEm));
   } finally {
     database.close();
   }
@@ -114,11 +118,23 @@ test("bloqueio HTML do provedor não causa uma segunda consulta nem vaza o corpo
     const retryAt = Date.parse((await first.json()).golsky.proximaConsultaEm);
     assert.equal(first.status, 503);
     assert.ok(retryAt > Date.now() + 3590000);
+    const storedAt = Date.now() - 2 * 3600000;
+    database.prepare("INSERT INTO resultados VALUES (?, ?, ?, ?)").run(
+      "jogos:" + date, JSON.stringify({ response: [], golsky: { atualizadoEm: new Date(storedAt).toISOString() } }),
+      storedAt, storedAt + 180000
+    );
     const second = await control.fetch(request());
+    assert.equal(second.status, 200);
     const body = await second.text();
+    assert.equal(JSON.parse(body).golsky.desatualizado, true);
     assert.doesNotMatch(body, /provider internals/);
     assert.equal(Date.parse(JSON.parse(body).golsky.proximaConsultaEm), retryAt);
     assert.equal(calls, 1);
+    const status = await (await control.fetch(new Request("https://golsky.internal/status"))).json();
+    assert.equal(status.provedor.resultado, "acesso_recusado");
+    assert.equal(status.provedor.http, 403);
+    assert.equal(status.provedor.ultimoSucessoEm, null);
+    assert.ok(Date.parse(status.provedor.ultimaTentativaEm) > storedAt);
   } finally {
     database.close();
   }

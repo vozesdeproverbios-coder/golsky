@@ -733,7 +733,8 @@ liveCount+" ao vivo"+
 :"Nenhuma partida disponível para hoje.";
 
 if(data.golsky?.desatualizado){
-statusBox.textContent+=" • ⚠ Dados desatualizados";
+statusBox.textContent=allGames.length+" partidas no último registro"+
+(updated?" • Salvo às "+updated:"")+" • ⚠ Dados desatualizados";
 }
 
 }catch(error){

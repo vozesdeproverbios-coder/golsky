@@ -63,8 +63,14 @@ export class GolskyControl {
       )
     `);
 
-    if (!this.sql.exec("PRAGMA table_info(controle)").toArray().some(column => column.name === "ultimaPrimaria")) {
-      this.sql.exec("ALTER TABLE controle ADD COLUMN ultimaPrimaria INTEGER NOT NULL DEFAULT 0");
+    const columns = new Set(this.sql.exec("PRAGMA table_info(controle)").toArray().map(column => column.name));
+    for (const [name, definition] of [
+      ["ultimaPrimaria", "INTEGER NOT NULL DEFAULT 0"],
+      ["resultadoProvedor", "TEXT"],
+      ["httpProvedor", "INTEGER"],
+      ["ultimoSucesso", "INTEGER"],
+    ]) {
+      if (!columns.has(name)) this.sql.exec(`ALTER TABLE controle ADD COLUMN ${name} ${definition}`);
     }
 
     this.sql.exec(`
@@ -121,7 +127,13 @@ export class GolskyControl {
         bloqueadoAte: estado.bloqueio > Date.now()
           ? new Date(estado.bloqueio).toISOString()
           : null,
-        consultaEmAndamento: this.ocupado
+        consultaEmAndamento: this.ocupado,
+        provedor: {
+          ultimaTentativaEm: estado.ultima ? new Date(estado.ultima).toISOString() : null,
+          ultimoSucessoEm: estado.ultimoSucesso ? new Date(estado.ultimoSucesso).toISOString() : null,
+          resultado: estado.resultadoProvedor ?? null,
+          http: estado.httpProvedor ?? null,
+        }
       });
     }
 
@@ -198,6 +210,10 @@ export class GolskyControl {
     const secundario =
       tipo === "eventos" || valor !== hojeBrasil();
 
+    if (estado.bloqueio > agora) {
+      return backup("API em espera de seguranca", estado.bloqueio);
+    }
+
     if (!secundario && !canSpendPrimary(agora, estado.consultas, estado.secundarias, estado.ultimaPrimaria)) {
       return backup("Reserva diaria de placares");
     }
@@ -209,10 +225,6 @@ export class GolskyControl {
     if (secundario &&
         estado.secundarias >= SECONDARY_LIMIT) {
       return backup("Limite de consultas secundarias");
-    }
-
-    if (estado.bloqueio > agora) {
-      return backup("API em espera de seguranca", estado.bloqueio);
     }
 
     if (this.ocupado) {
@@ -228,6 +240,14 @@ export class GolskyControl {
     }
 
     this.ocupado = true;
+    let providerStatus = null;
+    const registerFailure = (retryAt, outcome) => {
+      this.sql.exec(
+        "UPDATE controle SET bloqueio = ?, resultadoProvedor = ?, httpProvedor = ? WHERE id = 1",
+        retryAt, outcome, providerStatus
+      );
+      return backup("API temporariamente indisponivel", retryAt);
+    };
 
     try {
 
@@ -236,6 +256,8 @@ export class GolskyControl {
         SET consultas = consultas + 1,
             secundarias = secundarias + ?,
             ultima = ?,
+            resultadoProvedor = NULL,
+            httpProvedor = NULL,
             ultimaPrimaria = CASE WHEN ? THEN ultimaPrimaria ELSE ? END
         WHERE id = 1
       `, secundario ? 1 : 0, agora, secundario ? 1 : 0, agora);
@@ -262,6 +284,7 @@ export class GolskyControl {
         signal: AbortSignal.timeout(15000)
       });
 
+      providerStatus = resposta.status;
       const saldoHeader = resposta.headers.get(
         "x-ratelimit-requests-remaining"
       );
@@ -286,9 +309,10 @@ export class GolskyControl {
 
       if (!resposta.ok) {
         const retryAt = providerRetry(resposta.status, resposta.headers.get("Retry-After"), saldoAPI, Date.now());
-        this.sql.exec("UPDATE controle SET bloqueio = ? WHERE id = 1", retryAt);
         console.error("GOLSKY CONTROL: HTTP", resposta.status);
-        return backup("API temporariamente indisponivel", retryAt);
+        const outcome = resposta.status === 401 || resposta.status === 403 ? "acesso_recusado"
+          : resposta.status === 429 ? "limite_provedor" : "erro_http";
+        return registerFailure(retryAt, outcome);
       }
 
       const dados = await resposta.json();
@@ -302,8 +326,7 @@ export class GolskyControl {
         );
 
         const retryAt = providerRetry(dados.errors?.requests ? 429 : 503, null, saldoAPI, Date.now());
-        this.sql.exec("UPDATE controle SET bloqueio = ? WHERE id = 1", retryAt);
-        return backup("API temporariamente indisponivel", retryAt);
+        return registerFailure(retryAt, dados.errors?.requests ? "limite_provedor" : "resposta_invalida");
       }
 
       let tempoCache = CACHE_SECONDS;
@@ -376,6 +399,10 @@ export class GolskyControl {
         WHERE atualizado < ?
       `, atualizado - 7 * 86400000);
 
+      this.sql.exec(
+        "UPDATE controle SET resultadoProvedor = ?, httpProvedor = ?, ultimoSucesso = ? WHERE id = 1",
+        "sucesso", providerStatus, atualizado
+      );
       return json(dados);
 
     } catch {
@@ -383,11 +410,7 @@ export class GolskyControl {
       console.error("GOLSKY: falha na consulta de futebol");
 
       const retryAt = Date.now() + RETRY_SECONDS * 1000;
-      this.sql.exec("UPDATE controle SET bloqueio = ? WHERE id = 1", retryAt);
-
-      return backup(
-        "API temporariamente indisponivel", retryAt
-      );
+      return registerFailure(retryAt, providerStatus === null ? "falha_rede" : "resposta_invalida");
 
     } finally {
       this.ocupado = false;

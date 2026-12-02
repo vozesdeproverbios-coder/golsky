@@ -4,7 +4,7 @@
 
 Olá, equipe API-Football.
 
-Estou homologando o GOLSKY, um aplicativo de placares de futebol. Em 2 de dezembro de 2026, incluindo uma tentativa por volta de 18h32 UTC, recebi HTTP 403 na origem de homologação hospedada em Codex Cloud, que usa a saída HTTPS gerenciada da plataforma.
+Estou homologando o GOLSKY, um aplicativo de placares de futebol. Em 2 de dezembro de 2026, incluindo tentativas por volta de 18h32 e 19h05 UTC, recebi HTTP 403 na origem de homologação hospedada em Codex Cloud, que usa a saída HTTPS gerenciada da plataforma.
 
 A falha ocorreu nas seguintes requisições:
 

@@ -105,3 +105,18 @@ A agenda pública da ESPN listou os dez jogos abaixo às 21h30 (horário de Bras
 - **GitHub Pages existente.** A página em `https://vozesdeproverbios-coder.github.io/golsky/` respondeu 200. O site estático faz chamadas de aplicativo à raiz do domínio, onde `/api/status`, `/api/jogos` e `/api/videos` retornaram 404. A rota sob o prefixo `/golsky/api/status` também retornou 404. A configuração do GitHub indica que esse Pages é publicado a partir da `main`. Nenhuma URL pública adicional de Worker ficou identificada no repositório ou nos deployments consultados. [Site público](https://vozesdeproverbios-coder.github.io/golsky/)
 - **Homologação real.** O processo local executa o próprio Worker e seus Durable Objects, usando um binding interno para o cliente Node encaminhar as rotas de leitura aprovadas pela saída HTTPS gerenciada. Esse caminho resolveu o 503 do YouTube nesta homologação. O primeiro grupo retornou HTTP 200 com 18 vídeos e 30 chamadas estimadas. A auditoria anterior abrangeu os IDs dos 20 clubes. Nenhuma chamada de produção fez parte desse teste.
 - **API-Football.** A saída gerenciada manteve HTTP 403 tanto na verificação de status quanto nos jogos. A rota de placares devolveu 503 controlado e o controlador registrou uma tentativa, com pausa de uma hora. O próximo passo é verificar com o fornecedor a saída autorizada do ambiente. [Mensagem para enviar ao suporte](SUPORTE-API-FOOTBALL.md)
+
+### Worker público confirmado em 02/12/2026
+
+O endereço de produção confirmado pelo responsável é [golsky.vozesdeproverbios.workers.dev](https://golsky.vozesdeproverbios.workers.dev/). O GitHub Pages documentado acima é um endereço estático separado. A verificação às 16h04 de Brasília usou uma requisição por rota de dados e uma leitura de controle antes e depois, sem mudanças na implantação.
+
+| Rota | Worker de produção | Candidata em homologação |
+| --- | --- | --- |
+| `/` | HTTP 200, HTML | HTTP 200, HTML |
+| `/api/status` | HTTP 200, Worker 7.0, controlador disponível e chave de futebol sinalizada | HTTP 200, modo real e controlador disponível |
+| `/api/controle` | HTTP 200, contador de futebol passou de 2 para 3; pausa até 16h06min53s | HTTP 200, uma tentativa e pausa de uma hora; novo diagnóstico aponta recusa HTTP 403 |
+| `/api/jogos` | HTTP 200 com cache desatualizado das 08h47min53s, 312 partidas e 10 da Série A programadas | HTTP 503 sem cache de futebol nessa instância; API-Football respondeu 403 |
+| `/api/videos` | HTTP 200, 74 vídeos, nenhum título com Mirassol | HTTP 200, 18 vídeos no primeiro grupo, um com Mirassol; 30 unidades estimadas |
+| `/api/videos/diagnostico` | HTTP 404 | HTTP 200 |
+
+O código HTTP da API-Football em produção ficou indeterminado. O retorno público informa apenas indisponibilidade com cache. Na candidata, `/api/controle` expõe código HTTP, classificação e horário da última tentativa e do último sucesso, sem encaminhar o corpo do provedor. O painel apresenta o horário do cache e deixa de usar o rótulo de contagem ao vivo quando os dados estão desatualizados.
