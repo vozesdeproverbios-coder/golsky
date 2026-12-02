@@ -13,7 +13,7 @@ O modo simulado fornece partidas ao vivo, programadas e encerradas, lances, escu
 
 ## GOLSKY TV 14.0
 
-O catálogo consulta os uploads dos canais selecionados e valida a origem e as permissões de reprodução de cada vídeo. Mirassol e as fontes de cobertura nacional fazem parte de toda atualização. Os demais canais são consultados em rodízio. O catálogo compartilhado é atualizado sob demanda, com intervalo normal de uma hora, resolução de identificadores em cache por 14 dias e verificação em lotes de até 50 vídeos. O volume máximo estimado por atualização é de 38 unidades pelas rotas atuais da API do YouTube. O limite interno da TV é de 8.000 unidades por dia no horário do Pacífico.
+O catálogo consulta os uploads dos canais selecionados e valida a origem e as permissões de reprodução de cada vídeo. Mirassol e as fontes de cobertura nacional fazem parte de toda atualização. Os demais canais são consultados em rodízio. O catálogo compartilhado é atualizado sob demanda, com intervalo normal de uma hora, resolução de identificadores em cache por 14 dias e verificação em lotes de até 50 vídeos. O volume máximo estimado por atualização é de 39 unidades pelas rotas atuais da API do YouTube. O limite interno da TV é de 8.000 unidades por dia no horário do Pacífico.
 
 `GET /api/videos/diagnostico` mostra a referência oficial quando disponível, o estado de cada canal, o ID resolvido pelo YouTube, candidatos, vídeos elegíveis e a estimativa de cota. A rota consulta o estado já registrado. A primeira visita ao catálogo inicia o rodízio. O site oficial do Mirassol aponta para `@CanalMirassolFC`. Identificadores sem referência oficial registrada no catálogo aparecem como candidatos e podem ser revisados após resolução pela API.
 
@@ -34,11 +34,11 @@ wrangler deploy --dry-run --outdir /tmp/golsky-build
 
 | Provedor | Limite publicado | Proteção do GOLSKY |
 | --- | --- | --- |
-| YouTube Data API | 10.000 unidades/dia para as rotas de listagem utilizadas, conforme a cota padrão | Até 38 consultas por atualização, com reserva persistente antes do acesso à API, teto interno de 8.000 unidades/dia e espera em caso de limite |
+| YouTube Data API | 10.000 unidades/dia para as rotas de listagem utilizadas, conforme a cota padrão | Até 39 consultas por atualização, com reserva persistente antes do acesso à API, teto interno de 8.000 unidades/dia e espera em caso de limite |
 | API-Football | 100 consultas/dia no plano gratuito | Até 90 consultas globais/dia, incluindo até 20 secundárias, e intervalo mínimo de 15 segundos entre consultas ao provedor |
 | Cloudflare Workers Free | 100.000 requisições/dia por conta, 10 ms de CPU por requisição e 50 subrequisições externas por invocação | Página estática servida diretamente, cache curto para placares de hoje e catálogo, e consultas do navegador em abas visíveis |
 | Cloudflare Durable Objects Free | 100.000 requisições/dia, 13.000 GB-s/dia, 5 milhões de linhas lidas/dia, 100.000 gravadas/dia e 5 GB de armazenamento SQLite por conta | Atualizações simultâneas compartilham a consulta em curso. As permissões dos vídeos são processadas durante a atualização do catálogo |
 
 Fontes: [YouTube Data API](https://developers.google.com/youtube/v3/determine_quota_cost), [API-Football](https://www.api-football.com/pricing), [Cloudflare Workers](https://developers.cloudflare.com/workers/platform/limits/) e [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
-Antes do lançamento, confira a cota realmente atribuída a cada conta, a cobertura da temporada no plano gratuito e as referências oficiais dos candidatos. Valide a reprodução no Brasil em dispositivos reais e as condições de uso comercial dos provedores e dos embeds. Meça o consumo de CPU, requisições e armazenamento no Cloudflare com carga representativa. O cache de placares ao vivo do provedor dura até 20 minutos no aplicativo. Valide essa cadência em relação à experiência anunciada para o GOL FLASH.
+Antes do lançamento, confira a cota realmente atribuída a cada conta, a cobertura da temporada no plano gratuito e as referências oficiais dos candidatos. Valide a reprodução no Brasil em dispositivos reais e as condições de uso comercial dos provedores e dos embeds. Meça o consumo de CPU, requisições e armazenamento no Cloudflare com carga representativa. A política dá prioridade à Série A e publica o próximo horário de consulta para o cliente. Veja [a auditoria e o modelo de capacidade](LANCAMENTO.md).

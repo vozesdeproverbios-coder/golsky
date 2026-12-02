@@ -1,3 +1,4 @@
+import { clubs, findClubs } from "./brasileirao.js";
 import { TV_NAME } from "./tv.js";
 
 const mirassol = { id: 7947, name: "Mirassol" };
@@ -71,9 +72,9 @@ export function mockVideos(diagnostic) {
     ["simulado003", "Santos x Bahia | Melhores momentos do Brasileirão", "Brasileirão"],
   ].map(([id, titulo, canal], index) => ({
     id, titulo, canal, publicadoEm: new Date(Date.now() - index * 3600000).toISOString(),
-    campeonato: "a", simulado: true,
+    campeonato: "a", clubes: findClubs(titulo, canal), simulado: true,
   }));
-  return { sistema: TV_NAME, fonte: "Simulação", simulado: true, canaisConsultados: 0, total: videos.length, videos };
+  return { sistema: TV_NAME, fonte: "Simulação", clubesBrasileirao: clubs.map(([name]) => name), simulado: true, canaisConsultados: 0, total: videos.length, videos };
 }
 
 export function mockCrest() {

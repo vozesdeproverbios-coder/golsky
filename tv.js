@@ -1,3 +1,5 @@
+import { clubs, findClubs, normalize } from "./brasileirao.js";
+
 export const TV_NAME = "GOLSKY TV 14.0";
 
 // Source denotes an identifier found on the organization's own website.
@@ -7,7 +9,7 @@ const core = [
   ["ge", "@geglobo"],
   ["CazéTV", "@CazeTV"],
   ["SporTV", "@sportv"],
-  ["ESPN Brasil", "@ESPNBrasil"],
+  ["ESPN Brasil", "@ESPNBrasil", null, ["https://www.espn.com.br/", "https://www.youtube.com/espnbrasil"]],
   ["CBF", "@CBF"],
 ];
 
@@ -15,18 +17,18 @@ const rotation = [
   [
     ["Palmeiras", "user:palmeirascombr", "https://www.palmeiras.com.br/"],
     ["Corinthians", "@corinthians"],
-    ["São Paulo", "@saopaulofc"],
+    ["São Paulo", "@saopaulofc", null, ["https://www.saopaulofc.net/", "https://www.youtube.com/spfctv"]],
     ["Santos", "user:santostvoficial", "https://www.santosfc.com.br/"],
-    ["Novorizontino", "@gremionovorizontino"],
+    ["Novorizontino", "user:gremionovorizontino1", "https://gremionovorizontino.com.br/"],
     ["Athletico-PR", "@athleticoparanaense"],
     ["Coritiba", "@Coritiba"],
-    ["Red Bull Bragantino", "@redbullbragantinotvoficial"],
+    ["Red Bull Bragantino", "@redbullbragantinotvoficial", null, ["https://www.redbullbragantino.com.br/", "https://www.youtube.com/redbullbragantinotvoficial"]],
     ["Cruzeiro", "@cruzeiro"],
     ["Atlético-MG", "@atletico", "https://atletico.com.br/"],
   ],
   [
     ["Flamengo", "@flamengo"],
-    ["Fluminense", "@fluminensefc"],
+    ["Fluminense", "@fluminensefc", null, ["https://www.fluminense.com.br/", "https://www.youtube.com/fluminensefc"]],
     ["Botafogo", "@BotafogoTV", "https://www.botafogo.com.br/"],
     ["Vasco", "@VascoTV"],
     ["Grêmio", "@gremio"],
@@ -39,22 +41,22 @@ const rotation = [
   [
     ["Chapecoense", "UC5of5voGUqec9K9JqL9al4Q", "https://chapecoense.com/"],
     ["Remo", "@RemotV", "https://clubedoremo.com.br/"],
-    ["Sport Recife", "@sportrecife"],
+    ["Sport Recife", "@tvsportrecife", "https://sportrecife.com.br/"],
     ["CONMEBOL", "@CONMEBOL"],
-    ["Barcelona", "@fcbarcelona"],
-    ["Real Madrid", "@realmadrid"],
-    ["Liverpool", "@LiverpoolFC"],
-    ["Manchester City", "@mancity"],
-    ["Manchester United", "@ManchesterUnited"],
+    ["Barcelona", "user:fcbarcelona", "https://www.fcbarcelona.com/"],
+    ["Real Madrid", "@realmadrid", null, ["https://www.realmadrid.com/", "https://www.youtube.com/realmadrid"]],
+    ["Liverpool", "@LiverpoolFC", null, ["https://www.liverpoolfc.com/", "https://www.youtube.com/liverpoolfc"]],
+    ["Manchester City", "UCkzCjdRMrW2vXLx8mvPVLdQ", "https://www.mancity.com/"],
+    ["Manchester United", "@ManchesterUnited", null, ["https://www.manutd.com/", "https://www.youtube.com/manutd"]],
     ["Arsenal", "@Arsenal"],
   ],
   [
-    ["Chelsea", "@ChelseaFC"],
-    ["PSG", "@PSG"],
-    ["Bayern", "@FCBayern"],
+    ["Chelsea", "@ChelseaFC", null, ["https://www.chelseafc.com/", "https://www.youtube.com/chelseafc"]],
+    ["PSG", "@PSG", null, ["https://www.psg.fr/", "https://www.youtube.com/PSGofficiel"]],
+    ["Bayern", "@FCBayern", null, ["https://fcbayern.com/", "https://www.youtube.com/fcbayern"]],
     ["Juventus", "@juventus"],
-    ["LaLiga", "@LaLiga"],
-    ["Premier League", "@premierleague"],
+    ["LaLiga", "user:laliga", "https://www.laliga.com/"],
+    ["Premier League", "@premierleague", null, ["https://www.premierleague.com/", "https://www.youtube.com/premierleague"]],
     ["Bundesliga", "@Bundesliga"],
     ["Serie A", "@seriea"],
   ],
@@ -70,18 +72,15 @@ const channelId = /^UC[\w-]{22}$/;
 const uploadsId = /^UU[\w-]{22}$/;
 const stateKey = "tv14";
 const uploadsPerChannel = 16;
+const coreRefs = new Set(core.map(([, ref]) => ref));
+const uploadLimit = ref => coreRefs.has(ref) ? 24 : uploadsPerChannel;
 const quotaLimit = 8000;
 const quotas = new Set(["quotaExceeded", "dailyLimitExceeded", "dailyLimitExceededUnreg"]);
 const credentialErrors = new Set(["keyInvalid", "accessNotConfigured", "ipRefererBlocked", "API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "SERVICE_DISABLED"]);
 const highlights = /\b(highlights?|goals?|gols?|goles?|resumen|melhores momentos|resumo|resum|golazos?|tore|buts|reti)\b/;
 const exclude = /\b(preview|training|treinos?|entrevistas?|interview|react|reaction|simulacao|simulado|gameplay|efootball|pre jogo|ao vivo|live stream|palpites?)\b/;
-const brasil = /\b(brasileirao|brasileiro serie a|brasileiro betano)\b/;
+const brasil = /\b(brasileirao|campeonato brasileiro|brasileiro serie a|brasileiro betano)\b/;
 const clips = /\b(melhores momentos|highlights?|resumo|resumen)\b/;
-
-function normalize(text) {
-  return String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "")
-    .toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
-}
 
 function isHighlight(title, description = "") {
   const text = normalize(title);
@@ -118,6 +117,7 @@ export function selectVideo(item, expectedChannels, now) {
     imagem: snippet.thumbnails?.high?.url || snippet.thumbnails?.medium?.url || "",
     player: "https://www.youtube.com/embed/" + id,
     campeonato: brasil.test(text) && !/\bserie [bcd]\b/.test(text) ? "a" : null,
+    clubes: findClubs(snippet.title),
   };
 }
 
@@ -132,7 +132,7 @@ export function rankVideos(videos) {
   );
   const ids = new Set();
   const matches = new Map();
-  return ordered.filter(video => {
+  const distinct = ordered.filter(video => {
     if (ids.has(video.id)) return false;
     ids.add(video.id);
     const title = normalize(video.titulo);
@@ -143,7 +143,13 @@ export function rankVideos(videos) {
     if (previous.some(time => Math.abs(time - date) < day)) return false;
     matches.set(title, [...previous, date]);
     return true;
-  }).slice(0, 100);
+  });
+  const representatives = new Set(clubs.map(([name]) => distinct.find(video =>
+    video.campeonato === "a" && video.clubes?.includes(name)
+  )).filter(Boolean));
+  const extras = distinct.filter(video => !representatives.has(video)).slice(0, 100 - representatives.size);
+  const kept = new Set([...representatives, ...extras]);
+  return distinct.filter(video => kept.has(video));
 }
 
 function response(state, now, diagnostic) {
@@ -155,11 +161,13 @@ function response(state, now, diagnostic) {
         unidadesEstimadasHoje: state.day === quotaDay(now) ? state.units : 0,
         limiteInterno: quotaLimit,
       },
-      canais: allChannels.map(([nome, identificador, fonte]) => {
+      canais: allChannels.map(([nome, identificador, fonte, referencia]) => {
         const channel = state.channels[identificador] ?? {};
         return {
           nome, identificador, fonte: fonte ?? null,
-          verificacao: fonte ? "referencia_oficial" : "candidato",
+          verificacao: fonte ? "referencia_oficial" : referencia ? "link_oficial_pendente_id" : "candidato",
+          paginaOficial: referencia?.[0] ?? fonte ?? null,
+          linkOficial: referencia?.[1] ?? null,
           canalId: channel.identity?.id ?? null,
           playlist: channel.identity?.uploads ?? null,
           estado: channel.status ?? "aguardando_rodizio",
@@ -183,6 +191,7 @@ function response(state, now, diagnostic) {
     fonte: "YouTube",
     atualizadoEm: state.updatedAt ? new Date(state.updatedAt).toISOString() : null,
     canaisConsultados: active.length,
+    clubesBrasileirao: clubs.map(([name]) => name),
     total: videos.length,
     videos,
     ...(unavailable ? { erro: "Vídeos temporariamente indisponíveis" } : {}),
@@ -202,7 +211,8 @@ async function refresh(state, storage, key, now, request) {
   const scheduled = [...core, ...rotation[state.rotation]];
   // Reserve the maximum for this run before making external requests. A restart
   // cannot repeatedly spend quota before saving the next refresh timestamp.
-  const reserved = scheduled.length * 2 + Math.ceil(scheduled.length * uploadsPerChannel / 50);
+  const maxUploads = scheduled.reduce((total, [, ref]) => total + uploadLimit(ref), 0);
+  const reserved = scheduled.length * 2 + Math.ceil(maxUploads / 50);
   if (state.units + reserved > quotaLimit) {
     state.next = now + hour;
     await storage.put(stateKey, state);
@@ -265,10 +275,10 @@ async function refresh(state, storage, key, now, request) {
           channel.identity = { id: found.id, uploads, expires: now + 14 * day };
         }
         const items = await query("playlistItems", {
-          part: "snippet,contentDetails", playlistId: channel.identity.uploads, maxResults: String(uploadsPerChannel),
+          part: "snippet,contentDetails", playlistId: channel.identity.uploads, maxResults: String(uploadLimit(ref)),
           fields: "items(snippet(title,description),contentDetails(videoId,videoPublishedAt))",
         });
-        const ids = new Set(items.slice(0, uploadsPerChannel).filter(item =>
+        const ids = new Set(items.slice(0, uploadLimit(ref)).filter(item =>
           videoId.test(item.contentDetails?.videoId ?? "") &&
           isRecent(item.contentDetails?.videoPublishedAt, now) &&
           isHighlight(item.snippet?.title, item.snippet?.description)
@@ -319,7 +329,7 @@ async function refresh(state, storage, key, now, request) {
     }
     channel.videos = [...ids].map(id => playable.get(id))
       .filter(video => video?.canalId === channel.identity.id)
-      .map(video => ({ ...video, canalCatalogo: name }));
+      .map(video => ({ ...video, canalCatalogo: name, clubes: findClubs(video.titulo, name) }));
     channel.verifiedAt = now;
     channel.status = "consultado";
     refreshed++;

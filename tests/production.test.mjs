@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import production, { GolskyControl } from "../worker.js";
 import development from "../worker-local.js";
 
@@ -17,28 +18,51 @@ test("a entrada de produção ignora a variável antiga de simulação", async (
   assert.equal((await development.fetch(cloudRequest, env)).status, 404);
 });
 
-test("pedidos simultâneos do mesmo placar compartilham a resposta", async () => {
-  const state = { consultas: 0, secundarias: 0, ultima: 0, bloqueio: 0 };
-  const control = new GolskyControl({ storage: { sql: {
-    exec(query) {
-      return { toArray: () => query.includes("SELECT * FROM controle") ? [state] : [] };
-    },
-  } } }, {});
-  let calls = 0;
-  let finish;
-  const upstream = new Promise(resolve => { finish = resolve; });
-  control.consultar = async () => {
-    calls++;
-    await upstream;
-    return Response.json({ response: [] });
-  };
-  const request = () => new Request("https://golsky.internal/consultar", {
-    method: "POST", body: JSON.stringify({ tipo: "jogos", valor: "2026-12-02" }),
-  });
-  const pending = Promise.all([control.fetch(request()), control.fetch(request())]);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls, 1);
-  finish();
-  for (const response of await pending) assert.deepEqual(await response.json(), { response: [] });
-  assert.equal(control.consultasPendentes.size, 0);
+test("32 pedidos de placar passam pela migração SQLite e compartilham uma chamada à API simulada", async () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    database.exec(`CREATE TABLE controle (
+      id INTEGER PRIMARY KEY, dia TEXT NOT NULL, consultas INTEGER NOT NULL,
+      secundarias INTEGER NOT NULL, ultima INTEGER NOT NULL, bloqueio INTEGER NOT NULL
+    )`);
+    const sql = { exec(query, ...values) {
+      const statement = database.prepare(query);
+      if (/^\s*(SELECT|PRAGMA)\b/.test(query)) return { toArray: () => statement.all(...values) };
+      statement.run(...values);
+    } };
+    let calls = 0;
+    let finish;
+    const upstream = new Promise(resolve => { finish = resolve; });
+    const control = new GolskyControl({ storage: { sql } }, { API_FOOTBALL_KEY: "fake-key" },
+      async (url, options) => {
+        assert.equal(new URL(url).hostname, "v3.football.api-sports.io");
+        assert.equal(options.redirect, "error");
+        assert.equal(options.headers["x-apisports-key"], "fake-key");
+        calls++;
+        await upstream;
+        return Response.json({ response: [{ league: { id: 71 }, fixture: { status: { short: "2H" } } }] },
+          { headers: { "x-ratelimit-requests-remaining": "99" } });
+      }
+    );
+    const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+    const request = () => new Request("https://golsky.internal/consultar", {
+      method: "POST", body: JSON.stringify({ tipo: "jogos", valor: date }),
+    });
+    const pending = Promise.all(Array.from({ length: 32 }, () => control.fetch(request())));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 1);
+    finish();
+    for (const response of await pending) {
+      assert.equal(response.status, 200);
+      const envelope = await response.json();
+      assert.equal(envelope.golsky.cacheSegundos, 180);
+      assert.equal(envelope.golsky.prioridade, "brasileirao");
+      assert.equal(Date.parse(envelope.golsky.proximaConsultaEm) - Date.parse(envelope.golsky.atualizadoEm), 180000);
+    }
+    assert.equal(control.consultasPendentes.size, 0);
+    assert.ok(database.prepare("SELECT ultimaPrimaria FROM controle").get().ultimaPrimaria > 0);
+    assert.equal(database.prepare("SELECT consultas FROM controle").get().consultas, 1);
+  } finally {
+    database.close();
+  }
 });

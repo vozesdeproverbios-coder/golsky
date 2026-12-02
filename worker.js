@@ -1,17 +1,16 @@
 import { TvFeed } from "./tv.js";
+import { DAILY_LIMIT, SECONDARY_LIMIT, canSpendPrimary, planScores } from "./score-policy.js";
 
 // GOLSKY WORKER 7.0
 // CONTROLE INTELIGENTE DE API
 const TIMEZONE = "America/Sao_Paulo";
-const CACHE_SECONDS = 1200;
+const CACHE_SECONDS = 180;
 const EVENTS_CACHE_SECONDS = 900;
 const FUTURE_CACHE_SECONDS = 10800;
 const YESTERDAY_CACHE_SECONDS = 21600;
 const HISTORY_CACHE_SECONDS = 86400;
 const BACKUP_SECONDS = 86400;
 
-const DAILY_LIMIT = 90;
-const SECONDARY_LIMIT = 20;
 const MIN_INTERVAL = 15000;
 const RETRY_SECONDS = 180;
 
@@ -44,9 +43,10 @@ function hojeBrasil() {
 
 export class GolskyControl {
 
-  constructor(ctx, env) {
+  constructor(ctx, env, request = fetch) {
     this.ctx = ctx;
     this.env = env;
+    this.request = request;
     this.ocupado = false;
     this.consultasPendentes = new Map();
     this.tv = new TvFeed(ctx.storage);
@@ -63,6 +63,10 @@ export class GolskyControl {
       )
     `);
 
+    if (!this.sql.exec("PRAGMA table_info(controle)").toArray().some(column => column.name === "ultimaPrimaria")) {
+      this.sql.exec("ALTER TABLE controle ADD COLUMN ultimaPrimaria INTEGER NOT NULL DEFAULT 0");
+    }
+
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS resultados (
         chave TEXT PRIMARY KEY,
@@ -77,7 +81,7 @@ export class GolskyControl {
     const dia = new Date().toISOString().slice(0, 10);
 
     this.sql.exec(`
-      INSERT OR IGNORE INTO controle
+      INSERT OR IGNORE INTO controle (id, dia, consultas, secundarias, ultima, bloqueio)
       VALUES (1, ?, 0, 0, 0, 0)
     `, dia);
 
@@ -163,7 +167,8 @@ export class GolskyControl {
       dados.golsky = {
         ...dados.golsky,
         desatualizado,
-        aviso: motivo || null
+        aviso: motivo || null,
+        proximaConsultaEm: new Date(desatualizado ? agora + 60000 : registro.validade).toISOString()
       };
 
       return json(dados);
@@ -191,6 +196,10 @@ export class GolskyControl {
 
     const secundario =
       tipo === "eventos" || valor !== hojeBrasil();
+
+    if (!secundario && !canSpendPrimary(agora, estado.consultas, estado.secundarias, estado.ultimaPrimaria)) {
+      return backup("Reserva diaria de placares");
+    }
 
     if (estado.consultas >= DAILY_LIMIT) {
       return backup("Limite interno diario atingido");
@@ -225,9 +234,10 @@ export class GolskyControl {
         UPDATE controle
         SET consultas = consultas + 1,
             secundarias = secundarias + ?,
-            ultima = ?
+            ultima = ?,
+            ultimaPrimaria = CASE WHEN ? THEN ultimaPrimaria ELSE ? END
         WHERE id = 1
-      `, secundario ? 1 : 0, agora);
+      `, secundario ? 1 : 0, agora, secundario ? 1 : 0, agora);
 
       const endereco = new URL(
         tipo === "eventos"
@@ -242,7 +252,7 @@ export class GolskyControl {
         endereco.searchParams.set("timezone", TIMEZONE);
       }
 
-      const resposta = await fetch(endereco.toString(), {
+      const resposta = await this.request(endereco.toString(), {
         headers: {
           "x-apisports-key":
             this.env.API_FOOTBALL_KEY.trim()
@@ -290,6 +300,7 @@ export class GolskyControl {
 
       let tempoCache = CACHE_SECONDS;
       let periodo = "hoje";
+      let prioridade;
 
       if (tipo === "eventos") {
 
@@ -315,12 +326,11 @@ export class GolskyControl {
           periodo = "futuro";
         } else {
 
-          const aoVivo = dados.response.some(jogo =>
-            ["1H", "HT", "2H", "ET", "BT", "P", "LIVE"]
-              .includes(jogo.fixture?.status?.short)
-          );
-
-          tempoCache = aoVivo ? 1200 : 3600;
+          const plano = planScores(dados.response, Date.now(), Math.max(
+            estado.consultas + 1, saldoAPI === null || !Number.isFinite(saldoAPI) ? 0 : 100 - saldoAPI
+          ) - estado.secundarias);
+          tempoCache = plano.seconds;
+          prioridade = plano.mode;
         }
       }
 
@@ -330,6 +340,8 @@ export class GolskyControl {
         atualizadoEm: new Date(atualizado).toISOString(),
         desatualizado: false,
         cacheSegundos: tempoCache,
+        proximaConsultaEm: new Date(atualizado + tempoCache * 1000).toISOString(),
+        ...(prioridade ? { prioridade } : {}),
         timezone: TIMEZONE,
         ...(tipo === "eventos"
           ? { partida: valor }
@@ -576,7 +588,7 @@ export async function handleRequest(request, env, ctx, simulation) {
         }
       );
       if (tipo === "jogos" && valor === hojeBrasil()) {
-        return await edgeCache(request, ctx, "/api/jogos?data=" + valor, 30, load);
+        return await edgeCache(request, ctx, "/api/jogos?data=" + valor, 10, load);
       }
       return await load();
 

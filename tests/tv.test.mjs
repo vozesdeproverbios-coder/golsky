@@ -112,7 +112,7 @@ test("compartilha a atualização, mantém cache após reiniciar e consulta outr
     assert.equal((await response.json()).total, 1);
   }
   assert.equal(calls.filter(call => call.type === "videos").length, 1);
-  assert.ok(calls.length <= 38);
+  assert.ok(calls.length <= 39);
   const diagnostic = await (await feed.handle("test-key", true)).json();
   assert.equal(diagnostic.cota.unidadesEstimadasHoje, calls.length);
   assert.equal(diagnostic.canais[0].canalId, channel);

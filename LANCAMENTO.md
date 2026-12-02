@@ -1,0 +1,73 @@
+# GOLSKY TV 14.0 · Candidata comercial
+
+## Série A e fontes
+
+A [tabela do Brasileirão 2026](https://www.espn.com.br/futebol/classificacao/_/liga/bra.1) lista 20 clubes. Todos têm entrada no catálogo e filtro próprio. A TV reserva espaço para cada clube que tiver conteúdo elegível do campeonato. Os canais prioritários usam até 24 uploads por ciclo, contra 16 nas demais fontes. Isso melhora a seleção, mas a cobertura de cada partida depende de uploads públicos, identificados e incorporáveis.
+
+A auditoria das 34 pendências encontrou cinco identificadores em formato consultável e 11 links oficiais de vaidade cuja equivalência com o identificador da API continua pendente. Nas 18 demais páginas consultadas, o identificador ficou sem comprovação. A lista completa inclui as fontes de cada resultado. A URL do canal confirma a referência publicada pela organização. A resolução numérica de todos os identificadores e os direitos de cada vídeo ainda precisam da validação real.
+
+| Canal | Identificador anterior | Resultado |
+| --- | --- | --- |
+| ge | `@geglobo` | Identificador pendente de confirmação na [fonte consultada](https://ge.globo.com/) |
+| CazéTV | `@CazeTV` | Identificador pendente de confirmação na [fonte consultada](https://www.livemode.com.br/) |
+| SporTV | `@sportv` | Identificador pendente de confirmação na [fonte consultada](https://ge.globo.com/sportv/) |
+| ESPN Brasil | `@ESPNBrasil` | [Link do YouTube](https://www.youtube.com/espnbrasil) na [página oficial](https://www.espn.com.br/); equivalência com `@ESPNBrasil` pendente |
+| CBF | `@CBF` | Identificador pendente de confirmação na [fonte consultada](https://www.cbf.com.br/) |
+| Corinthians | `@corinthians` | Identificador pendente de confirmação na [fonte consultada](https://www.corinthians.com.br/) |
+| São Paulo | `@saopaulofc` | [Link do YouTube](https://www.youtube.com/spfctv) na [página oficial](https://www.saopaulofc.net/); equivalência com `@saopaulofc` pendente |
+| Novorizontino | `@gremionovorizontino` | `user:gremionovorizontino1` consta na [página oficial](https://gremionovorizontino.com.br/) |
+| Athletico-PR | `@athleticoparanaense` | Identificador pendente de confirmação na [fonte consultada](https://www.athletico.com.br/) |
+| Coritiba | `@Coritiba` | Identificador pendente de confirmação na [fonte consultada](https://www.coritiba.com.br/) |
+| Red Bull Bragantino | `@redbullbragantinotvoficial` | [Link do YouTube](https://www.youtube.com/redbullbragantinotvoficial) na [página oficial](https://www.redbullbragantino.com.br/); equivalência com `@redbullbragantinotvoficial` pendente |
+| Cruzeiro | `@cruzeiro` | Identificador pendente de confirmação na [fonte consultada](https://www.cruzeiro.com.br/) |
+| Flamengo | `@flamengo` | Identificador pendente de confirmação na [fonte consultada](https://www.flamengo.com.br/) |
+| Fluminense | `@fluminensefc` | [Link do YouTube](https://www.youtube.com/fluminensefc) na [página oficial](https://www.fluminense.com.br/); equivalência com `@fluminensefc` pendente |
+| Vasco | `@VascoTV` | Identificador pendente de confirmação na [fonte consultada](https://vasco.com.br/) |
+| Grêmio | `@gremio` | Identificador pendente de confirmação na [fonte consultada](https://gremio.net/) |
+| Internacional | `@SCInternacional` | Identificador pendente de confirmação na [fonte consultada](https://internacional.com.br/) |
+| Ceará | `@CearaSC` | Identificador pendente de confirmação na [fonte consultada](https://www.cearasc.com/) |
+| Sport Recife | `@sportrecife` | `@tvsportrecife` consta na [página oficial](https://sportrecife.com.br/) |
+| CONMEBOL | `@CONMEBOL` | Identificador pendente de confirmação na [fonte consultada](https://www.conmebol.com/) |
+| Barcelona | `@fcbarcelona` | `user:fcbarcelona` consta na [página oficial](https://www.fcbarcelona.com/) |
+| Real Madrid | `@realmadrid` | [Link do YouTube](https://www.youtube.com/realmadrid) na [página oficial](https://www.realmadrid.com/); equivalência com `@realmadrid` pendente |
+| Liverpool | `@LiverpoolFC` | [Link do YouTube](https://www.youtube.com/liverpoolfc) na [página oficial](https://www.liverpoolfc.com/); equivalência com `@LiverpoolFC` pendente |
+| Manchester City | `@mancity` | `UCkzCjdRMrW2vXLx8mvPVLdQ` consta na [página oficial](https://www.mancity.com/) |
+| Manchester United | `@ManchesterUnited` | [Link do YouTube](https://www.youtube.com/manutd) na [página oficial](https://www.manutd.com/); equivalência com `@ManchesterUnited` pendente |
+| Arsenal | `@Arsenal` | Identificador pendente de confirmação na [fonte consultada](https://www.arsenal.com/) |
+| Chelsea | `@ChelseaFC` | [Link do YouTube](https://www.youtube.com/chelseafc) na [página oficial](https://www.chelseafc.com/); equivalência com `@ChelseaFC` pendente |
+| PSG | `@PSG` | [Link do YouTube](https://www.youtube.com/PSGofficiel) na [página oficial](https://www.psg.fr/); equivalência com `@PSG` pendente |
+| Bayern | `@FCBayern` | [Link do YouTube](https://www.youtube.com/fcbayern) na [página oficial](https://fcbayern.com/); equivalência com `@FCBayern` pendente |
+| Juventus | `@juventus` | Identificador pendente de confirmação na [fonte consultada](https://www.juventus.com/) |
+| LaLiga | `@LaLiga` | `user:laliga` consta na [página oficial](https://www.laliga.com/) |
+| Premier League | `@premierleague` | [Link do YouTube](https://www.youtube.com/premierleague) na [página oficial](https://www.premierleague.com/); equivalência com `@premierleague` pendente |
+| Bundesliga | `@Bundesliga` | Identificador pendente de confirmação na [fonte consultada](https://www.bundesliga.com/) |
+| Serie A | `@seriea` | Identificador pendente de confirmação na [fonte consultada](https://www.legaseriea.it/) |
+
+## Cadência e GOL FLASH
+
+- Com partida da Série A em andamento e margem de cota, o Worker agenda a próxima consulta em 180 segundos. Em outros jogos ao vivo, usa 720 segundos e antecipa a consulta se a Série A estiver prestes a começar. Fora dos jogos, consulta na hora prevista para o início ou em até uma hora.
+- Um Durable Object coordena a cota entre visitantes. O limite diário interno é de 70 consultas do placar de hoje e 20 secundárias. Quando a margem diminui, o Worker reserva chamadas para as horas seguintes em UTC. Um cache na borda de até 10 segundos e a previsão entregue ao navegador evitam que cada aba determine a cadência do provedor.
+- A janela nominal de detecção durante a prioridade é de cerca de três minutos, mais o atraso do provedor, até 10 segundos de borda e o tempo de rede. Atrasos aumentam quando a cota entra em reserva, o provedor falha ou a aba permanece oculta. O alerta também reconhece o primeiro gol depois que o navegador viu a partida como programada.
+
+## Capacidade e custo
+
+Cenário por usuário ativo diário com uma sessão de 30 minutos em período prioritário. Estimativa de 11 pedidos de placar, um de TV, um de lances e oito pedidos de escudos sem cache no navegador. São 21 invocações Worker por usuário e 2,2 requisições ao Durable Object em média, assumindo 90% de acertos na borda nos 12 pedidos de placar e TV e uma requisição de lances. O HTML estático é servido à parte. Picos, distribuição geográfica, favoritos e variações de cache mudam as estimativas.
+
+| Usuários ativos/dia | Worker/dia | Durable Object/dia | Workers Free | Custo mensal ilustrativo de infraestrutura |
+| ---: | ---: | ---: | --- | ---: |
+| 100 | 2.100 | 220 | Dentro da cota | US$ 0 |
+| 1.000 | 21.000 | 2.200 | Dentro da cota | US$ 0 |
+| 10.000 | 210.000 | 22.000 | Acima da cota Worker | US$ 5,00 em cenário pago |
+| 100.000 | 2.100.000 | 220.000 | Acima das cotas Worker e Durable Object | US$ 23,66 em cenário pago |
+
+O teto teórico do cenário gratuito é de 4.761 usuários ativos por dia, ou aproximadamente 3.809 com margem de 20%. O cache compartilhado protege as APIs e o Durable Object, mas uma resposta de cache ainda invoca o Worker. Os dois cenários pagos são projeções, sem contratação. Usam 30 dias, 2 ms de CPU Worker por invocação, franquia Worker de 10 milhões de pedidos e 30 milhões de ms de CPU, franquia de 1 milhão de pedidos ao Durable Object, e duração e armazenamento do Durable Object dentro das franquias. A última linha soma US$ 5 de base, US$ 15,90 de pedidos Worker excedentes, US$ 1,92 de CPU e US$ 0,84 de pedidos Durable Object. Impostos, licenças, observabilidade e excedentes de duração ou armazenamento ficam fora da estimativa. As cotas de produção e a taxa de cache ainda precisam ser medidas.
+
+[Limites Workers](https://developers.cloudflare.com/workers/platform/limits/) · [Preços Workers](https://developers.cloudflare.com/workers/platform/pricing/) · [Preços Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+## Uso comercial
+
+- **API-Football.** Os termos afirmam que o acesso à API não concede licença de publicação nem direitos comerciais das competições. Placar, dados e escudos precisam de avaliação de direitos, cobertura do plano e autorizações aplicáveis antes do lançamento. [Termos API-Football](https://www.api-football.com/terms)
+- **YouTube.** Os termos admitem certos clientes comerciais sob condições. Não autorizam revender o acesso aos conteúdos, remover atribuição ou contornar restrições. É preciso revisar o modelo de anúncios e assinaturas, a política de privacidade obrigatória e a apresentação dos termos do YouTube antes de liberar o produto. O player público incorporável é um sinal de permissibilidade técnica. [Políticas para desenvolvedores](https://developers.google.com/youtube/terms/developer-policies) · [Termos da API](https://developers.google.com/youtube/terms/api-services-terms-of-service)
+- **ScoreBat.** O material público consultado descreve o serviço de vídeo. A autorização contratual para o produto monetizado e a abrangência dos direitos territoriais do painel permanecem pendentes. Confirme por escrito ou retire o painel da versão a publicar. [ScoreBat Video API](https://www.scorebat.com/video-api/)
+
+A confirmação comercial depende do responsável pelo produto e dos titulares. Também faltam testes reais de reprodução no Brasil, Safari/iOS e Chrome/Android em aparelhos, cobertura dos provedores para a temporada, medição de carga no Cloudflare e definição de uma promessa comercial de latência compatível com o plano.

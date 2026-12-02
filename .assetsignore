@@ -13,3 +13,6 @@ tests
 .gitignore
 worker-local.js
 wrangler.local.jsonc
+score-policy.js
+brasileirao.js
+LANCAMENTO.md

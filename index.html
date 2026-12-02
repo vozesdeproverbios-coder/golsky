@@ -634,19 +634,23 @@ games.replaceChildren(fragment);
 
 }
 
-function countdown(){
+function countdown(refreshAt){
 
 clearInterval(timer);
 
 const hasLiveGames=allGames.some(game=>liveCodes.includes(game.fixture.status.short));
-let seconds=hasLiveGames?120:300;
+const wait=Number.isFinite(refreshAt)
+?Math.max(10,Math.ceil((refreshAt-Date.now())/1000))+Math.floor(Math.random()*4)
+:(hasLiveGames?60:300);
+const deadline=Date.now()+wait*1000;
 
 button.disabled=false;
-button.textContent="Atualizar • "+seconds+"s";
+button.textContent="Atualizar • "+wait+"s";
 
 timer=setInterval(()=>{
 
-seconds=Math.max(0,seconds-1);
+if(document.hidden)return;
+const seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));
 
 button.textContent="Atualizar • "+seconds+"s";
 
@@ -662,6 +666,7 @@ loadGames();
 async function loadGames(){
 
 if(loading)return;
+let refreshAt;
 
 loading=true;
 
@@ -689,6 +694,7 @@ throw new Error("Resposta inválida");
 }
 
 allGames=data.response;
+refreshAt=Date.parse(data.golsky?.proximaConsultaEm);
 hasData=true;
 
 applyFilters();
@@ -722,7 +728,7 @@ statusBox.textContent=hasData
 }finally{
 
 loading=false;
-countdown();
+countdown(refreshAt);
 
 }
 
@@ -1651,6 +1657,7 @@ const home=g.goals.home;
 const away=g.goals.away;
 
 if(home==null||away==null){
+if(g.fixture.status.short==="NS"&&!scores.has(id))scores.set(id,{home:0,away:0});
 continue;
 }
 
@@ -2317,6 +2324,31 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
 .golsky-video-card:hover {
   background: #304968;
 }
+#gtv-clube-filtro:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+#gtv-clube {
+  min-height: 44px;
+  max-width: 100%;
+  color: #fff;
+  background: #203550;
+  border: 1px solid #6684a2;
+  border-radius: 8px;
+  padding: 0 10px;
+}
+#golsky-central button:focus-visible, #gtv-clube:focus-visible {
+  outline: 2px solid #85f3bc;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  #golsky-central .gtv-btn, #golsky-central .gtv-data-btn {
+    min-height: 44px;
+  }
+}
 .gtv-publicacao {
   display: block;
   color: #39e58c;
@@ -2347,6 +2379,10 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
     Carregando videos...
   </p>
 
+  <label id="gtv-clube-filtro" hidden>
+    Clube do Brasileirão
+    <select id="gtv-clube"><option value="">Todos os clubes</option></select>
+  </label>
   <div id="golsky-video-lista"></div>
 </section>
 
@@ -2425,6 +2461,12 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
         video => /^[a-zA-Z0-9_-]{11}$/.test(video.id)
       );
 
+      const selector = document.getElementById("gtv-clube");
+      const previousClub = selector.value;
+      selector.replaceChildren(new Option("Todos os clubes", ""));
+      for (const club of dados.clubesBrasileirao ?? []) selector.add(new Option(club, club));
+      if ([...selector.options].some(option => option.value === previousClub)) selector.value = previousClub;
+      document.getElementById("gtv-clube-filtro").hidden = selector.options.length <= 1;
       lista.replaceChildren();
 
       painel.dataset.simulado = String(Boolean(dados.simulado));
@@ -2448,6 +2490,7 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
         }
         if (video.campeonato) card.dataset.campeonato = video.campeonato;
         if (video.canalCatalogo) card.dataset.canal = video.canalCatalogo;
+        card.dataset.clubes = (video.clubes ?? []).join("|");
 
         const titulo = document.createElement("strong");
         titulo.textContent = video.titulo;
@@ -2686,6 +2729,7 @@ function update(){
   }
 
   const names=favoriteNames();
+  const clube=document.getElementById("gtv-clube").value;
 
   let total=0;
 
@@ -2701,9 +2745,11 @@ function update(){
         (" "+title+" ").includes(" "+name+" ")
       );
 
-    card.hidden=!match;
+    const clubeMatch=!clube||
+      (card.dataset.campeonato==="a"&&card.dataset.clubes?.split("|").includes(clube));
+    card.hidden=!match||!clubeMatch;
 
-    if(match)total++;
+    if(!card.hidden)total++;
 
   });
 
@@ -2739,6 +2785,12 @@ central.querySelectorAll(".gtv-btn")
 
   };
 
+});
+
+document.getElementById("gtv-clube").addEventListener("change",()=>{
+  if(document.getElementById("gtv-clube").value)mode="all";
+  player.replaceChildren();
+  update();
 });
 
 const observer=new MutationObserver(update);
