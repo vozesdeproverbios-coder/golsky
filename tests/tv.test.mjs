@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+import { rankVideos, selectVideo, TvFeed } from "../tv.js";
+
+const now = Date.parse("2026-12-02T17:00:00Z");
+const hour = 3600000;
+const published = new Date(now - hour).toISOString();
+const channel = "UC" + "A".repeat(22);
+const uploads = "UU" + "A".repeat(22);
+const id = "mirassol001";
+const title = "Mirassol 2 x 1 Palmeiras | Melhores momentos do Brasileirão";
+
+function video() {
+  return {
+    id,
+    snippet: { title, channelId: channel, publishedAt: published, channelTitle: "Mirassol FC" },
+    status: { embeddable: true, privacyStatus: "public", uploadStatus: "processed" },
+    contentDetails: {},
+  };
+}
+
+test("valida a elegibilidade do YouTube e a origem de cada vídeo", () => {
+  const expected = new Set([channel]);
+  assert.equal(selectVideo(video(), expected, now).campeonato, "a");
+  for (const edit of [
+    item => { item.id = "inválido"; },
+    item => { item.status.embeddable = false; },
+    item => { item.status.privacyStatus = "unlisted"; },
+    item => { item.status.uploadStatus = "rejected"; },
+    item => { item.contentDetails.regionRestriction = { blocked: ["BR"] }; },
+    item => { item.contentDetails.regionRestriction = { allowed: ["US"] }; },
+    item => { item.contentDetails.contentRating = { ytRating: "ytAgeRestricted" }; },
+    item => { item.snippet.liveBroadcastContent = "live"; },
+    item => { item.snippet.title = "Entrevista sobre os gols do Mirassol"; },
+    item => { item.snippet.channelId = "UC" + "B".repeat(22); },
+    item => { item.snippet.publishedAt = "2026-11-20"; },
+    item => { item.snippet.publishedAt = "inválido"; },
+  ]) {
+    const sample = video();
+    edit(sample);
+    assert.equal(selectVideo(sample, expected, now), null);
+  }
+  const sample = video();
+  sample.snippet.title = "Mirassol 2 x 1 Palmeiras";
+  sample.snippet.description = "Melhores momentos do Brasileirão";
+  assert.equal(selectVideo(sample, expected, now).campeonato, "a");
+});
+
+test("prioriza Mirassol e Brasileirão e deduplica sem juntar gols distintos", () => {
+  const mirassol = selectVideo(video(), new Set([channel]), now);
+  const moreRecent = new Date(now - 60000).toISOString();
+  const base = { publicadoEm: moreRecent, canal: "TV", campeonato: "a" };
+  const duplicated = { ...mirassol, id: "duplicate01", publicadoEm: moreRecent };
+  const collection = rankVideos([
+    { ...base, id: "internat001", titulo: "Highlights", campeonato: null },
+    { ...base, id: "brasilei001", titulo: "Gols do Brasileirão" },
+    { ...base, id: "golparte001", titulo: "Gol do Mirassol" },
+    { ...base, id: "golparte002", titulo: "Gol do Mirassol" },
+    mirassol, mirassol, duplicated,
+  ]);
+  assert.equal(collection.length, 5);
+  assert.ok(collection[0].titulo.includes("Mirassol"));
+  assert.equal(collection.filter(item => item.titulo === title).length, 1);
+  assert.deepEqual(collection.slice(-2).map(item => item.id), ["brasilei001", "internat001"]);
+});
+
+function memoryStorage() {
+  let state;
+  return {
+    async get() { return structuredClone(state); },
+    async put(key, value) { state = structuredClone(value); },
+  };
+}
+
+test("compartilha a atualização, mantém cache após reiniciar e consulta outros clubes no rodízio", async () => {
+  let clock = now;
+  const calls = [];
+  const storage = memoryStorage();
+  function fakeFetch(input) {
+    const url = new URL(input);
+    const type = url.pathname.split("/").pop();
+    const ref = url.searchParams.get("forHandle");
+    calls.push({ type, ref });
+    if (type === "channels" && ref === "@CanalMirassolFC") {
+      return Response.json({ items: [{ id: channel, contentDetails: { relatedPlaylists: { uploads } } }] });
+    }
+    if (type === "playlistItems") {
+      return Response.json({ items: [
+        { snippet: { title }, contentDetails: { videoId: id, videoPublishedAt: published } },
+        { snippet: { title }, contentDetails: { videoId: id, videoPublishedAt: published } },
+      ] });
+    }
+    if (type === "videos") {
+      assert.equal(url.searchParams.get("id"), id);
+      return Response.json({ items: [video()] });
+    }
+    return Response.json({ items: [] });
+  }
+
+  const feed = new TvFeed(storage, fakeFetch, () => clock);
+  const before = await (await feed.handle("test-key", true)).json();
+  assert.equal(before.canais[0].estado, "aguardando_rodizio");
+  assert.equal(calls.length, 0);
+  const responses = await Promise.all(Array.from({ length: 8 }, () => feed.handle("test-key", false)));
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).total, 1);
+  }
+  assert.equal(calls.filter(call => call.type === "videos").length, 1);
+  assert.ok(calls.length <= 38);
+  const diagnostic = await (await feed.handle("test-key", true)).json();
+  assert.equal(diagnostic.cota.unidadesEstimadasHoje, calls.length);
+  assert.equal(diagnostic.canais[0].canalId, channel);
+  assert.equal(diagnostic.canais[0].estado, "consultado");
+  assert.equal(diagnostic.canais[0].videosDisponiveis, 1);
+  assert.equal(diagnostic.canais.find(item => item.nome === "ge").estado, "canal_nao_encontrado");
+
+  const afterRestart = new TvFeed(storage, fakeFetch, () => clock);
+  const count = calls.length;
+  assert.equal((await afterRestart.handle("test-key", false)).status, 200);
+  assert.equal(calls.length, count);
+  clock += hour;
+  assert.equal((await afterRestart.handle("test-key", false)).status, 200);
+  assert.ok(calls.some(call => call.ref === "@flamengo"));
+  assert.equal(calls.filter(call => call.ref === "@CanalMirassolFC").length, 1);
+  assert.equal(calls.filter(call => call.ref === "@geglobo").length, 1);
+});
+
+test("protege a cota em caso de quotaExceeded e aplica intervalo antes de tentar de novo", async () => {
+  let count = 0;
+  let clock = now;
+  const storage = memoryStorage();
+  const feed = new TvFeed(storage, async () => {
+    count++;
+    return Response.json({ error: { errors: [{ reason: "quotaExceeded" }] } }, { status: 403 });
+  }, () => clock);
+  assert.equal((await feed.handle("test-key", false)).status, 503);
+  assert.equal(count, 4);
+  clock += hour / 2;
+  assert.equal((await feed.handle("test-key", false)).status, 503);
+  assert.equal(count, 4);
+  const report = await (await feed.handle("test-key", true)).json();
+  assert.equal(report.canais[0].estado, "cota_indisponivel");
+  assert.equal(report.cota.unidadesEstimadasHoje, 4);
+});
+
+test("compila todos os scripts inline da página", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scripts.length >= 10);
+  scripts.forEach(([, js], index) => new vm.Script(js, { filename: "index.html script " + (index + 1) }));
+  assert.equal((html.match(/fetch\("\/api\/videos"\)/g) || []).length, 1);
+});

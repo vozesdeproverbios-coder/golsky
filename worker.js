@@ -1,8 +1,8 @@
+import { TvFeed } from "./tv.js";
+import { mockCrest, mockEvents, mockFixtures, mockVideos } from "./mock-data.js";
 
 // GOLSKY WORKER 7.0
 // CONTROLE INTELIGENTE DE API
-// GOLSKY TV BRASIL E MUNDO
-
 const TIMEZONE = "America/Sao_Paulo";
 const CACHE_SECONDS = 1200;
 const EVENTS_CACHE_SECONDS = 900;
@@ -49,6 +49,7 @@ export class GolskyControl {
     this.ctx = ctx;
     this.env = env;
     this.ocupado = false;
+    this.tv = new TvFeed(ctx.storage);
     this.sql = ctx.storage.sql;
 
     this.sql.exec(`
@@ -94,6 +95,9 @@ export class GolskyControl {
   async fetch(request) {
 
     const url = new URL(request.url);
+    if (url.pathname === "/tv" || url.pathname === "/tv/diagnostico") {
+      return this.tv.handle(this.env.YOUTUBE_API_KEY?.trim(), url.pathname.endsWith("/diagnostico"));
+    }
     const estado = this.estado();
 
     if (url.pathname === "/status") {
@@ -363,245 +367,6 @@ export class GolskyControl {
   }
 }
 
-// GOLSKY TV BRASIL E MUNDO
-
-async function carregarVideos(url, env) {
-
-  if (!env.YOUTUBE_API_KEY) {
-    return json({
-      erro: "YouTube API nao configurada"
-    }, 503);
-  }
-
-  const cache = caches.default;
-
-  const videoKey = new Request(
-    url.origin + "/api/cache-youtube-v4"
-  );
-
-  try {
-
-    const cached = await cache.match(videoKey);
-    if (cached) return cached;
-
-    const canais = [
-
-      // FUTEBOL BRASILEIRO
-
-      "@geglobo",
-      "@CazeTV",
-      "@sportv",
-      "@ESPNBrasil",
-      "@flamengo",
-      "@palmeiras",
-      "@corinthians",
-      "@saopaulofc",
-      "@santosfc",
-      "@mirassolfc",
-
-      // FUTEBOL INTERNACIONAL
-
-      "@fcbarcelona",
-      "@realmadrid",
-      "@LiverpoolFC",
-      "@mancity",
-      "@ManchesterUnited",
-      "@Arsenal",
-      "@ChelseaFC",
-      "@PSG",
-      "@FCBayern",
-      "@juventus",
-      "@LaLiga",
-      "@premierleague",
-      "@Bundesliga",
-      "@seriea",
-      "@CONMEBOL"
-    ];
-
-    async function consultar(endpoint, parametros) {
-
-      const endereco = new URL(
-        "https://www.googleapis.com/youtube/v3/" +
-        endpoint
-      );
-
-      for (const [nome, valor] of
-        Object.entries(parametros)) {
-        endereco.searchParams.set(nome, valor);
-      }
-
-      endereco.searchParams.set(
-        "key", env.YOUTUBE_API_KEY.trim()
-      );
-
-      const resposta = await fetch(
-        endereco.toString()
-      );
-
-      const dados = await resposta.json();
-
-      if (!resposta.ok || dados.error) {
-        throw new Error("Falha na API do YouTube");
-      }
-
-      return dados;
-    }
-
-    const listas = [];
-
-    for (let i = 0; i < canais.length; i += 5) {
-
-      const grupo = canais.slice(i, i + 5);
-
-      const resultados = await Promise.allSettled(
-        grupo.map(async canal => {
-
-          const dadosCanal = await consultar(
-            "channels", {
-              part: "contentDetails",
-              forHandle: canal
-            }
-          );
-
-          const playlist = dadosCanal.items?.[0]
-            ?.contentDetails?.relatedPlaylists?.uploads;
-
-          if (!playlist) return [];
-
-          const dados = await consultar(
-            "playlistItems", {
-              part: "snippet,contentDetails",
-              playlistId: playlist,
-              maxResults: "20"
-            }
-          );
-
-          return dados.items || [];
-        })
-      );
-
-      listas.push(...resultados);
-    }
-
-    if (listas.every(
-      lista => lista.status === "rejected"
-    )) {
-      throw new Error("Canais indisponiveis");
-    }
-
-    const itens = listas
-      .filter(lista => lista.status === "fulfilled")
-      .flatMap(lista => lista.value);
-
-    const candidatos = itens.filter(item => {
-
-      const titulo = item.snippet?.title || "";
-
-      const positivos =
-        /highlights|goals?|gols?|goles|resumen|melhores momentos|resumo|resum|golazo|tore|buts|reti/i;
-
-      const negativos =
-        /preview|training|treino|entrevista|interview|react|reaction|simula|gameplay|efootball|fifa gameplay/i;
-
-      return positivos.test(titulo) &&
-        !negativos.test(titulo) &&
-        item.contentDetails?.videoId;
-    });
-
-    const ids = [...new Set(
-      candidatos.map(
-        item => item.contentDetails.videoId
-      )
-    )];
-
-    const videos = [];
-
-    for (let i = 0; i < ids.length; i += 50) {
-
-      const grupo = ids.slice(i, i + 50);
-
-      const dados = await consultar("videos", {
-        part: "snippet,status,contentDetails",
-        id: grupo.join(",")
-      });
-
-      for (const item of dados.items || []) {
-
-        if (!item.status?.embeddable) continue;
-
-        if (item.status?.privacyStatus !== "public")
-          continue;
-
-        const regiao =
-          item.contentDetails?.regionRestriction;
-
-        if (regiao?.blocked?.includes("BR"))
-          continue;
-
-        if (regiao?.allowed &&
-            !regiao.allowed.includes("BR"))
-          continue;
-
-        const postagem =
-          new Date(item.snippet.publishedAt);
-
-        if (Date.now() - postagem.getTime() >
-            7 * 86400000)
-          continue;
-
-        videos.push({
-          id: item.id,
-          titulo: item.snippet.title,
-          canal: item.snippet.channelTitle,
-          canalId: item.snippet.channelId,
-          publicadoEm: item.snippet.publishedAt,
-          imagem:
-            item.snippet.thumbnails?.high?.url ||
-            item.snippet.thumbnails?.medium?.url ||
-            "",
-          player:
-            "https://www.youtube.com/embed/" +
-            item.id
-        });
-      }
-    }
-
-    videos.sort((a, b) =>
-      new Date(b.publicadoEm) -
-      new Date(a.publicadoEm)
-    );
-
-    const selecionados = videos.slice(0, 100);
-
-    const resultado = Response.json({
-      sistema: "GOLSKY TV MULTICLUBES",
-      fonte: "YouTube",
-      atualizadoEm: new Date().toISOString(),
-      canaisConsultados: canais.length,
-      total: selecionados.length,
-      videos: selecionados
-    }, {
-      headers: {
-        "Cache-Control": "public, max-age=1800"
-      }
-    });
-
-    await cache.put(
-      videoKey, resultado.clone()
-    ).catch(() => {});
-
-    return resultado;
-
-  } catch (erro) {
-
-    console.error("GOLSKY TV:", erro.message);
-
-    return json({
-      erro: "Videos temporariamente indisponiveis"
-    }, 503);
-  }
-}
-
 // SERVIDOR PRINCIPAL
 
 export default {
@@ -610,9 +375,13 @@ export default {
 
     const url = new URL(request.url);
 
+    const simulated = env.GOLSKY_SIMULADO === "1";
+
     // ESCUDOS
 
     if (/^\/escudos\/\d+\.png$/.test(url.pathname)) {
+
+      if (simulated) return mockCrest();
 
       const id = url.pathname.split("/").pop();
 
@@ -648,8 +417,18 @@ export default {
 
     // VIDEOS
 
-    if (url.pathname === "/api/videos") {
-      return carregarVideos(url, env);
+    if (url.pathname === "/api/videos" || url.pathname === "/api/videos/diagnostico") {
+      const diagnostic = url.pathname.endsWith("/diagnostico");
+      if (simulated) return json(mockVideos(diagnostic));
+      if (!env.GOLSKY_CONTROL) return json({ erro: "Controlador ainda nao configurado" }, 503);
+      const id = env.GOLSKY_CONTROL.idFromName("golsky-tv-14");
+      try {
+        return await env.GOLSKY_CONTROL.get(id).fetch(
+          "https://golsky.internal/tv" + (diagnostic ? "/diagnostico" : "")
+        );
+      } catch {
+        return json({ erro: "Vídeos temporariamente indisponíveis" }, 503);
+      }
     }
 
     // STATUS
@@ -660,7 +439,8 @@ export default {
         sistema: "GOLSKY",
         status: "online",
         versao: "7.0",
-        apiConfigurada: Boolean(env.API_FOOTBALL_KEY),
+        simulado: simulated,
+        apiConfigurada: !simulated && Boolean(env.API_FOOTBALL_KEY),
         controleCentral: Boolean(env.GOLSKY_CONTROL),
         cacheSegundos: CACHE_SECONDS,
         cacheEventos: EVENTS_CACHE_SECONDS,
@@ -762,6 +542,10 @@ export default {
         }
       }
 
+      if (simulated) {
+        return json(tipo === "eventos" ? mockEvents(valor) : mockFixtures(valor, hojeBrasil()));
+      }
+
       try {
 
         return await central.fetch(
@@ -793,6 +577,13 @@ export default {
 
     // SITE PRINCIPAL
 
-    return env.ASSETS.fetch(request);
+    const asset = await env.ASSETS.fetch(request);
+    if (!simulated || !asset.headers.get("Content-Type")?.includes("text/html")) return asset;
+    return new HTMLRewriter()
+      .on("#golsky-tv iframe, #scorebat-loader", { element(element) { element.remove(); } })
+      .on("#scorebat-info", {
+        element(element) { element.setInnerContent("ScoreBat desativado no modo simulado."); },
+      })
+      .transform(asset);
   }
 };

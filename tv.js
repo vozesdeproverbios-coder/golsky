@@ -1,0 +1,359 @@
+export const TV_NAME = "GOLSKY TV 14.0";
+
+// Source denotes an identifier found on the organization's own website.
+// Other handles are candidates, resolved by exact handle without name search.
+const core = [
+  ["Mirassol", "@CanalMirassolFC", "https://mirassolfc.com.br/"],
+  ["ge", "@geglobo"],
+  ["CazéTV", "@CazeTV"],
+  ["SporTV", "@sportv"],
+  ["ESPN Brasil", "@ESPNBrasil"],
+  ["CBF", "@CBF"],
+];
+
+const rotation = [
+  [
+    ["Palmeiras", "user:palmeirascombr", "https://www.palmeiras.com.br/"],
+    ["Corinthians", "@corinthians"],
+    ["São Paulo", "@saopaulofc"],
+    ["Santos", "user:santostvoficial", "https://www.santosfc.com.br/"],
+    ["Novorizontino", "@gremionovorizontino"],
+    ["Athletico-PR", "@athleticoparanaense"],
+    ["Coritiba", "@Coritiba"],
+    ["Red Bull Bragantino", "@redbullbragantinotvoficial"],
+    ["Cruzeiro", "@cruzeiro"],
+    ["Atlético-MG", "@atletico", "https://atletico.com.br/"],
+  ],
+  [
+    ["Flamengo", "@flamengo"],
+    ["Fluminense", "@fluminensefc"],
+    ["Botafogo", "@BotafogoTV", "https://www.botafogo.com.br/"],
+    ["Vasco", "@VascoTV"],
+    ["Grêmio", "@gremio"],
+    ["Internacional", "@SCInternacional"],
+    ["Bahia", "@TvBahea", "https://www.esporteclubebahia.com.br/"],
+    ["Vitória", "@tvvitoria1899", "https://ecvitoria.com.br/"],
+    ["Fortaleza", "user:siteoficialfortaleza", "https://fortaleza1918.com.br/"],
+    ["Ceará", "@CearaSC"],
+  ],
+  [
+    ["Chapecoense", "UC5of5voGUqec9K9JqL9al4Q", "https://chapecoense.com/"],
+    ["Remo", "@RemotV", "https://clubedoremo.com.br/"],
+    ["Sport Recife", "@sportrecife"],
+    ["CONMEBOL", "@CONMEBOL"],
+    ["Barcelona", "@fcbarcelona"],
+    ["Real Madrid", "@realmadrid"],
+    ["Liverpool", "@LiverpoolFC"],
+    ["Manchester City", "@mancity"],
+    ["Manchester United", "@ManchesterUnited"],
+    ["Arsenal", "@Arsenal"],
+  ],
+  [
+    ["Chelsea", "@ChelseaFC"],
+    ["PSG", "@PSG"],
+    ["Bayern", "@FCBayern"],
+    ["Juventus", "@juventus"],
+    ["LaLiga", "@LaLiga"],
+    ["Premier League", "@premierleague"],
+    ["Bundesliga", "@Bundesliga"],
+    ["Serie A", "@seriea"],
+  ],
+];
+
+const allChannels = [...core, ...rotation.flat()];
+const hour = 3600000;
+const retry = 15 * 60000;
+const maxAge = 6 * hour;
+const day = 24 * hour;
+const videoId = /^[\w-]{11}$/;
+const channelId = /^UC[\w-]{22}$/;
+const uploadsId = /^UU[\w-]{22}$/;
+const stateKey = "tv14";
+const quotaLimit = 8000;
+const quotas = new Set(["quotaExceeded", "dailyLimitExceeded", "dailyLimitExceededUnreg"]);
+const credentialErrors = new Set(["keyInvalid", "accessNotConfigured", "ipRefererBlocked"]);
+const highlights = /\b(highlights?|goals?|gols?|goles?|resumen|melhores momentos|resumo|resum|golazos?|tore|buts|reti)\b/;
+const exclude = /\b(preview|training|treinos?|entrevistas?|interview|react|reaction|simulacao|simulado|gameplay|efootball|pre jogo|ao vivo|live stream|palpites?)\b/;
+const brasil = /\b(brasileirao|brasileiro serie a|brasileiro betano)\b/;
+const clips = /\b(melhores momentos|highlights?|resumo|resumen)\b/;
+
+function normalize(text) {
+  return String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "")
+    .toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function isHighlight(title, description = "") {
+  const text = normalize(title);
+  if (exclude.test(text)) return false;
+  // Some rights holders use only the score in the title.
+  return highlights.test(text) ||
+    (/\b\d+\s*x\s*\d+\b/.test(text) && clips.test(normalize(description)));
+}
+
+function isRecent(value, now) {
+  const age = now - Date.parse(value);
+  return age >= 0 && age <= 7 * day;
+}
+
+export function selectVideo(item, expectedChannels, now) {
+  const { id, status, snippet, contentDetails } = item;
+  if (!videoId.test(id ?? "") || status?.embeddable !== true ||
+      status.privacyStatus !== "public" || status.uploadStatus !== "processed" ||
+      !expectedChannels.has(snippet?.channelId) || !isRecent(snippet?.publishedAt, now) ||
+      !isHighlight(snippet?.title, snippet?.description) ||
+      snippet.liveBroadcastContent === "live" || snippet.liveBroadcastContent === "upcoming" ||
+      contentDetails?.contentRating?.ytRating === "ytAgeRestricted") return null;
+
+  const region = contentDetails?.regionRestriction;
+  if (region?.blocked?.includes("BR") || (region?.allowed && !region.allowed.includes("BR"))) return null;
+
+  const text = normalize(snippet.title + " " + (snippet.description ?? ""));
+  return {
+    id,
+    titulo: snippet.title,
+    canal: snippet.channelTitle,
+    canalId: snippet.channelId,
+    publicadoEm: snippet.publishedAt,
+    imagem: snippet.thumbnails?.high?.url || snippet.thumbnails?.medium?.url || "",
+    player: "https://www.youtube.com/embed/" + id,
+    campeonato: brasil.test(text) && !/\bserie [bcd]\b/.test(text) ? "a" : null,
+  };
+}
+
+export function rankVideos(videos) {
+  const mirassol = video => /\bmirassol\b/.test(normalize(
+    [video.titulo, video.canal, video.canalCatalogo].join(" ")
+  ));
+  const ordered = [...videos].sort((a, b) =>
+    Number(mirassol(b)) - Number(mirassol(a)) ||
+    Number(b.campeonato === "a") - Number(a.campeonato === "a") ||
+    Date.parse(b.publicadoEm) - Date.parse(a.publicadoEm) || a.id.localeCompare(b.id)
+  );
+  const ids = new Set();
+  const matches = new Map();
+  return ordered.filter(video => {
+    if (ids.has(video.id)) return false;
+    ids.add(video.id);
+    const title = normalize(video.titulo);
+    // Avoid collapsing generic “gol da rodada” titles or separate goals from the same match.
+    if (!clips.test(title) || !/\b\d+\s*x\s*\d+\b/.test(title)) return true;
+    const previous = matches.get(title) ?? [];
+    const date = Date.parse(video.publicadoEm);
+    if (previous.some(time => Math.abs(time - date) < day)) return false;
+    matches.set(title, [...previous, date]);
+    return true;
+  }).slice(0, 100);
+}
+
+function response(state, now, diagnostic) {
+  const active = Object.values(state.channels).filter(channel => now - channel.verifiedAt < maxAge);
+  const videos = rankVideos(active.flatMap(channel => channel.videos ?? []).filter(video =>
+    isRecent(video.publicadoEm, now)
+  ));
+  if (diagnostic) {
+    return Response.json({
+      sistema: TV_NAME,
+      atualizadoEm: state.updatedAt ? new Date(state.updatedAt).toISOString() : null,
+      cota: {
+        unidadesEstimadasHoje: state.day === quotaDay(now) ? state.units : 0,
+        limiteInterno: quotaLimit,
+      },
+      canais: allChannels.map(([nome, identificador, fonte]) => {
+        const channel = state.channels[identificador] ?? {};
+        return {
+          nome, identificador, fonte: fonte ?? null,
+          verificacao: fonte ? "referencia_oficial" : "candidato",
+          canalId: channel.identity?.id ?? null,
+          playlist: channel.identity?.uploads ?? null,
+          estado: channel.status ?? "aguardando_rodizio",
+          consultadoEm: channel.attemptedAt ? new Date(channel.attemptedAt).toISOString() : null,
+          candidatos: channel.candidates ?? 0,
+          videosDisponiveis: now - channel.verifiedAt < maxAge ? (channel.videos?.length ?? 0) : 0,
+        };
+      }),
+    }, { headers: { "Cache-Control": "no-store" } });
+  }
+
+  const unavailable = !active.length;
+  return Response.json({
+    sistema: TV_NAME,
+    fonte: "YouTube",
+    atualizadoEm: state.updatedAt ? new Date(state.updatedAt).toISOString() : null,
+    canaisConsultados: active.length,
+    total: videos.length,
+    videos,
+    ...(unavailable ? { erro: "Vídeos temporariamente indisponíveis" } : {}),
+  }, {
+    status: unavailable ? 503 : 200,
+    headers: { "Cache-Control": unavailable ? "no-store" : "public, max-age=300" },
+  });
+}
+
+function quotaDay(now) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(now);
+}
+
+async function refresh(state, storage, key, now, request) {
+  const today = quotaDay(now);
+  if (state.day !== today) Object.assign(state, { day: today, units: 0 });
+  const scheduled = [...core, ...rotation[state.rotation]];
+  // Reserve the maximum for this run before making external requests. A restart
+  // cannot repeatedly spend quota before saving the next refresh timestamp.
+  const reserved = scheduled.length * 2 + Math.ceil(scheduled.length * 16 / 50);
+  if (state.units + reserved > quotaLimit) {
+    state.next = now + hour;
+    await storage.put(stateKey, state);
+    return;
+  }
+  const previousUnits = state.units;
+  state.units += reserved;
+  state.next = now + retry;
+  await storage.put(stateKey, state);
+
+  let units = 0;
+  let stop = false;
+  let limited = false;
+  async function query(endpoint, params) {
+    if (stop) throw new Error("consulta_pausada");
+    units++;
+    const url = new URL("https://www.googleapis.com/youtube/v3/" + endpoint);
+    url.search = new URLSearchParams({ ...params, key });
+    try {
+      const result = await request(url.toString(), { signal: AbortSignal.timeout(8000) });
+      const body = await result.json().catch(() => ({}));
+      if (result.ok && Array.isArray(body.items)) return body.items;
+      const reason = body.error?.errors?.[0]?.reason;
+      limited ||= quotas.has(reason) || result.status === 429;
+      stop ||= limited || credentialErrors.has(reason) || result.status === 401;
+      throw new Error(limited ? "cota_indisponivel" : stop ? "credencial_indisponivel" : "falha_api");
+    } catch (error) {
+      if (["cota_indisponivel", "credencial_indisponivel", "falha_api"].includes(error.message)) throw error;
+      throw new Error("falha_api");
+    }
+  }
+
+  const candidates = new Map();
+  const ready = new Map();
+  for (let index = 0; index < scheduled.length && !stop; index += 4) {
+    await Promise.all(scheduled.slice(index, index + 4).map(async ([name, ref]) => {
+      const channel = state.channels[ref] ??= {};
+      if (!channel.identity && channel.status === "canal_nao_encontrado" &&
+          now - channel.attemptedAt < day) return;
+      channel.attemptedAt = now;
+      try {
+        if (!channel.identity || now >= channel.identity.expires) {
+          const oldId = channel.identity?.id;
+          const lookup = ref.startsWith("@") ? { forHandle: ref }
+            : ref.startsWith("user:") ? { forUsername: ref.slice(5) } : { id: ref };
+          const [found] = await query("channels", {
+            ...lookup, part: "contentDetails", fields: "items(id,contentDetails/relatedPlaylists/uploads)",
+          });
+          const uploads = found?.contentDetails?.relatedPlaylists?.uploads;
+          if (!channelId.test(found?.id ?? "") || !uploadsId.test(uploads ?? "") ||
+              (lookup.id && lookup.id !== found.id)) {
+            Object.assign(channel, { status: "canal_nao_encontrado", identity: null, candidates: 0, videos: [] });
+            return;
+          }
+          if (oldId && oldId !== found.id) Object.assign(channel, { videos: [], verifiedAt: null });
+          channel.identity = { id: found.id, uploads, expires: now + 14 * day };
+        }
+        const items = await query("playlistItems", {
+          part: "snippet,contentDetails", playlistId: channel.identity.uploads, maxResults: "16",
+          fields: "items(snippet(title,description),contentDetails(videoId,videoPublishedAt))",
+        });
+        const ids = new Set(items.filter(item =>
+          videoId.test(item.contentDetails?.videoId ?? "") &&
+          isRecent(item.contentDetails?.videoPublishedAt, now) &&
+          isHighlight(item.snippet?.title, item.snippet?.description)
+        ).map(item => item.contentDetails.videoId));
+        channel.candidates = ids.size;
+        ready.set(ref, { name, channel, ids });
+        for (const id of ids) {
+          if (!candidates.has(id)) candidates.set(id, new Set());
+          candidates.get(id).add(channel.identity.id);
+        }
+      } catch (error) {
+        channel.status = error.message;
+      }
+    }));
+  }
+
+  const ids = [...candidates.keys()];
+  const checked = new Set();
+  const playable = new Map();
+  for (let index = 0; index < ids.length && !stop; index += 50) {
+    const batch = ids.slice(index, index + 50);
+    try {
+      const items = await query("videos", {
+        id: batch.join(","), part: "snippet,status,contentDetails",
+        fields: "items(id,snippet(title,description,channelTitle,channelId,publishedAt,liveBroadcastContent,thumbnails),status(embeddable,privacyStatus,uploadStatus),contentDetails(regionRestriction,contentRating))",
+      });
+      const requested = new Set(batch);
+      for (const item of items) {
+        if (!requested.has(item.id)) continue;
+        const video = selectVideo(item, candidates.get(item.id), now);
+        if (video) playable.set(item.id, video);
+      }
+      for (const id of batch) checked.add(id);
+    } catch {
+      // Other channels can still use batches that were successfully verified.
+    }
+  }
+
+  let refreshed = 0;
+  for (const { name, channel, ids } of ready.values()) {
+    if ([...ids].some(id => !checked.has(id))) {
+      channel.status = "verificacao_incompleta";
+      // Drop past entries whose current permissions are known to have changed.
+      channel.videos = (channel.videos ?? []).filter(video =>
+        !checked.has(video.id) || playable.get(video.id)?.canalId === channel.identity.id
+      );
+      continue;
+    }
+    channel.videos = [...ids].map(id => playable.get(id))
+      .filter(video => video?.canalId === channel.identity.id)
+      .map(video => ({ ...video, canalCatalogo: name }));
+    channel.verifiedAt = now;
+    channel.status = "consultado";
+    refreshed++;
+  }
+
+  if (refreshed) {
+    state.updatedAt = now;
+    state.rotation = (state.rotation + 1) % rotation.length;
+  }
+  state.units = previousUnits + units;
+  state.next = now + (limited ? hour : refreshed ? hour : retry);
+  await storage.put(stateKey, state);
+}
+
+export class TvFeed {
+  constructor(storage, request = fetch, clock = Date.now) {
+    this.storage = storage;
+    this.request = request;
+    this.clock = clock;
+  }
+
+  async handle(key, diagnostic) {
+    if (diagnostic) return response(await this.read(), this.clock(), true);
+    if (!key) return Response.json({ erro: "YouTube API não configurada" }, {
+      status: 503, headers: { "Cache-Control": "no-store" },
+    });
+    // Concurrent visitors reuse the same refresh through the Durable Object.
+    if (!this.pending) {
+      this.pending = this.load(key).finally(() => { this.pending = null; });
+    }
+    return response(await this.pending, this.clock(), false);
+  }
+
+  async read() {
+    return await this.storage.get(stateKey) ?? { rotation: 0, channels: {}, units: 0, next: 0 };
+  }
+
+  async load(key) {
+    const now = this.clock();
+    const state = await this.read();
+    if (now >= state.next) await refresh(state, this.storage, key, now, this.request);
+    return state;
+  }
+}

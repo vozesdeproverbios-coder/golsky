@@ -2248,13 +2248,13 @@ style="display:block;background-color:#111111;border-radius:12px;box-shadow:0 1p
 class="_scorebatEmbeddedPanel_">
 </iframe>
 
-<p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:15px;">
+<p id="scorebat-info" style="font-size:12px;color:#94a3b8;text-align:center;margin-top:15px;">
 Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 </p>
 
 </section>
 
-<script>
+<script id="scorebat-loader">
 (function(d,w,s,id){
     var js, fjs = d.getElementsByTagName(s)[0];
     if (d.getElementById(id)) return;
@@ -2313,6 +2313,12 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 .golsky-video-card:hover {
   background: #304968;
 }
+.gtv-publicacao {
+  display: block;
+  color: #39e58c;
+  font-size: 12px;
+  margin-top: 8px;
+}
 #golsky-video-player iframe {
   width: 100%;
   aspect-ratio: 16/9;
@@ -2328,7 +2334,7 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 </style>
 
 <section id="golsky-youtube">
-  <h2>⚽ GOLSKY TV</h2>
+  <h2>⚽ GOLSKY TV 14.0</h2>
   <p>Gols e melhores momentos do futebol mundial.</p>
 
   <div id="golsky-video-player"></div>
@@ -2359,6 +2365,13 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 
   function assistir(video) {
     player.replaceChildren();
+
+    if (video.simulado) {
+      const mensagem = document.createElement("p");
+      mensagem.textContent = "Vídeo simulado · " + video.titulo;
+      player.append(mensagem);
+      return;
+    }
 
     const iframe = document.createElement("iframe");
 
@@ -2407,21 +2420,27 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 
       lista.replaceChildren();
 
-      status.textContent = videos.length
-        ? videos.length + " videos disponiveis"
-        : "Nenhum video disponivel no momento.";
+      painel.dataset.simulado = String(Boolean(dados.simulado));
+      status.textContent = dados.simulado
+        ? "Modo simulado · " + videos.length + " vídeos de exemplo"
+        : videos.length
+          ? videos.length + " vídeos disponíveis"
+          : "Nenhum vídeo disponível no momento.";
 
       videos.forEach(video => {
         const card = document.createElement("button");
         card.type = "button";
         card.className = "golsky-video-card";
 
-        const imagem = document.createElement("img");
-        imagem.src =
-          "https://i.ytimg.com/vi/" +
-          video.id + "/hqdefault.jpg";
-        imagem.loading = "lazy";
-        imagem.alt = video.titulo;
+        if (!video.simulado) {
+          const imagem = document.createElement("img");
+          imagem.src = "https://i.ytimg.com/vi/" + video.id + "/hqdefault.jpg";
+          imagem.loading = "lazy";
+          imagem.alt = "";
+          card.append(imagem);
+        }
+        if (video.campeonato) card.dataset.campeonato = video.campeonato;
+        if (video.canalCatalogo) card.dataset.canal = video.canalCatalogo;
 
         const titulo = document.createElement("strong");
         titulo.textContent = video.titulo;
@@ -2429,7 +2448,18 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
         const canal = document.createElement("p");
         canal.textContent = video.canal;
 
-        card.append(imagem, titulo, canal);
+        card.append(titulo, canal);
+        if (video.publicadoEm) {
+          const publicado = document.createElement("time");
+          publicado.className = "gtv-publicacao";
+          publicado.dateTime = video.publicadoEm;
+          publicado.textContent = "Publicado em " + new Date(video.publicadoEm).toLocaleString("pt-BR", {
+            timeZone: "America/Sao_Paulo",
+            day: "2-digit", month: "2-digit", year: "numeric",
+            hour: "2-digit", minute: "2-digit"
+          });
+          card.append(publicado);
+        }
 
         card.onclick = () => assistir(video);
 
@@ -2517,7 +2547,7 @@ const central=document.createElement("div");
 central.id="golsky-central";
 
 central.innerHTML=`
-<h2 translate="no">⚽ GOLSKY TV</h2>
+<h2 translate="no">⚽ GOLSKY TV 14.0</h2>
 <p>O mundo do futebol em um só lugar</p>
 
 <div class="gtv-menu">
@@ -2650,7 +2680,7 @@ function update(){
   .forEach(card=>{
 
     const title=clean(
-      card.querySelector("strong")?.textContent
+      [card.querySelector("strong")?.textContent, card.dataset.canal].join(" ")
     );
 
     const match=mode==="all"||
@@ -2678,7 +2708,7 @@ function update(){
   }
 
   if(status){
-    status.hidden=lista.children.length>0;
+    status.hidden=youtube.dataset.simulado!=="true"&&lista.children.length>0;
   }
 
 }
@@ -2721,80 +2751,6 @@ update();
 
 <!-- FIM CENTRAL GOLSKY TV 10.0 -->
 
-
-<!-- GOLSKY TV - DATAS DOS VIDEOS -->
-<script>
-(function(){
-
-const lista=document.getElementById("golsky-video-lista");
-if(!lista)return;
-
-let datas=new Map();
-
-function mostrarDatas(){
-
-lista.querySelectorAll(".golsky-video-card").forEach(card=>{
-
-const img=card.querySelector("img");
-if(!img)return;
-
-const id=img.src.split("/vi/")[1]?.split("/")[0];
-const data=datas.get(id);
-
-if(!data)return;
-
-let campo=card.querySelector(".gtv-publicacao");
-
-if(!campo){
-campo=document.createElement("div");
-campo.className="gtv-publicacao";
-campo.style.color="#39e58c";
-campo.style.fontSize="12px";
-campo.style.marginTop="8px";
-card.appendChild(campo);
-}
-
-campo.textContent="📅 Publicado em "+
-new Date(data).toLocaleString("pt-BR",{
-timeZone:"America/Sao_Paulo",
-day:"2-digit",
-month:"2-digit",
-year:"numeric",
-hour:"2-digit",
-minute:"2-digit"
-});
-
-});
-
-}
-
-async function atualizarDatas(){
-
-try{
-
-const resposta=await fetch("/api/videos");
-const dados=await resposta.json();
-
-datas=new Map(
-(dados.videos||[]).filter(v=>v.publicadoEm)
-.map(v=>[v.id,v.publicadoEm])
-);
-
-mostrarDatas();
-
-}catch(e){}
-
-}
-
-const observer=new MutationObserver(mostrarDatas);
-observer.observe(lista,{childList:true});
-
-atualizarDatas();
-setInterval(atualizarDatas,1800000);
-
-})();
-</script>
-<!-- FIM GOLSKY TV - DATAS DOS VIDEOS -->
 
 <!-- GOLSKY TV 11.0 - CALENDARIO -->
 <style>
@@ -3211,6 +3167,8 @@ return String(texto||"")
 }
 
 function classificar(card){
+
+if(card.dataset.campeonato === "a") return ligas[0];
 
 const titulo = limpar(
 card.querySelector("strong")?.textContent
