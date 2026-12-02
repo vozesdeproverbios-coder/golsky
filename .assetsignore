@@ -11,3 +11,5 @@ mock-data.js
 tests
 .wrangler
 .gitignore
+worker-local.js
+wrangler.local.jsonc

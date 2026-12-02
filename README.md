@@ -6,10 +6,10 @@ GOLSKY - Plataforma mundial de futebol com placares ao vivo, resultados, estatis
 O ambiente Cloud inicia em modo simulado por padrão pelo script salvo na configuração. Com Wrangler 4.170.0 e Node.js 24, também é possível iniciar diretamente a partir da raiz do repositório:
 
 ```sh
-wrangler dev --local --ip 127.0.0.1 --port 8787 --var GOLSKY_SIMULADO:1
+wrangler dev --local --config wrangler.local.jsonc --ip 127.0.0.1 --port 8787
 ```
 
-O modo simulado fornece partidas ao vivo, programadas e encerradas, lances, escudos genéricos e cartões da TV. O controle **Testar GOL FLASH** está disponível na página. Os cartões simulados exibem uma mensagem ao serem abertos. A página usa dados locais e o painel ScoreBat fica desativado nesse modo. A opção de simulação é um binding local. A configuração versionada do Worker mantém o fluxo de dados reais como padrão.
+O modo simulado fornece partidas ao vivo, programadas e encerradas, lances, escudos genéricos e cartões da TV. O controle **Testar GOL FLASH** está disponível na página. Os cartões simulados exibem uma mensagem ao serem abertos. A página usa dados locais e o painel ScoreBat fica desativado nesse modo. A configuração local usa a entrada `worker-local.js` em loopback. O pacote padrão, construído com `wrangler.jsonc`, usa `worker.js` e exclui o módulo de dados simulados.
 
 ## GOLSKY TV 14.0
 
@@ -24,7 +24,21 @@ Com o Worker local em execução, na raiz do repositório:
 ```sh
 GOLSKY_TEST_URL=http://127.0.0.1:8787 node --test tests/*.test.mjs
 node --check worker.js
+node --check worker-local.js
 node --check tv.js
 node --check mock-data.js
 wrangler deploy --dry-run --outdir /tmp/golsky-build
 ```
+
+### Limites gratuitos e validação para lançamento
+
+| Provedor | Limite publicado | Proteção do GOLSKY |
+| --- | --- | --- |
+| YouTube Data API | 10.000 unidades/dia para as rotas de listagem utilizadas, conforme a cota padrão | Até 38 consultas por atualização, com reserva persistente antes do acesso à API, teto interno de 8.000 unidades/dia e espera em caso de limite |
+| API-Football | 100 consultas/dia no plano gratuito | Até 90 consultas globais/dia, incluindo até 20 secundárias, e intervalo mínimo de 15 segundos entre consultas ao provedor |
+| Cloudflare Workers Free | 100.000 requisições/dia por conta, 10 ms de CPU por requisição e 50 subrequisições externas por invocação | Página estática servida diretamente, cache curto para placares de hoje e catálogo, e consultas do navegador em abas visíveis |
+| Cloudflare Durable Objects Free | 100.000 requisições/dia, 13.000 GB-s/dia, 5 milhões de linhas lidas/dia, 100.000 gravadas/dia e 5 GB de armazenamento SQLite por conta | Atualizações simultâneas compartilham a consulta em curso. As permissões dos vídeos são processadas durante a atualização do catálogo |
+
+Fontes: [YouTube Data API](https://developers.google.com/youtube/v3/determine_quota_cost), [API-Football](https://www.api-football.com/pricing), [Cloudflare Workers](https://developers.cloudflare.com/workers/platform/limits/) e [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+
+Antes do lançamento, confira a cota realmente atribuída a cada conta, a cobertura da temporada no plano gratuito e as referências oficiais dos candidatos. Valide a reprodução no Brasil em dispositivos reais e as condições de uso comercial dos provedores e dos embeds. Meça o consumo de CPU, requisições e armazenamento no Cloudflare com carga representativa. O cache de placares ao vivo do provedor dura até 20 minutos no aplicativo. Valide essa cadência em relação à experiência anunciada para o GOL FLASH.

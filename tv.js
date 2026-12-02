@@ -69,9 +69,10 @@ const videoId = /^[\w-]{11}$/;
 const channelId = /^UC[\w-]{22}$/;
 const uploadsId = /^UU[\w-]{22}$/;
 const stateKey = "tv14";
+const uploadsPerChannel = 16;
 const quotaLimit = 8000;
 const quotas = new Set(["quotaExceeded", "dailyLimitExceeded", "dailyLimitExceededUnreg"]);
-const credentialErrors = new Set(["keyInvalid", "accessNotConfigured", "ipRefererBlocked"]);
+const credentialErrors = new Set(["keyInvalid", "accessNotConfigured", "ipRefererBlocked", "API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "SERVICE_DISABLED"]);
 const highlights = /\b(highlights?|goals?|gols?|goles?|resumen|melhores momentos|resumo|resum|golazos?|tore|buts|reti)\b/;
 const exclude = /\b(preview|training|treinos?|entrevistas?|interview|react|reaction|simulacao|simulado|gameplay|efootball|pre jogo|ao vivo|live stream|palpites?)\b/;
 const brasil = /\b(brasileirao|brasileiro serie a|brasileiro betano)\b/;
@@ -146,10 +147,6 @@ export function rankVideos(videos) {
 }
 
 function response(state, now, diagnostic) {
-  const active = Object.values(state.channels).filter(channel => now - channel.verifiedAt < maxAge);
-  const videos = rankVideos(active.flatMap(channel => channel.videos ?? []).filter(video =>
-    isRecent(video.publicadoEm, now)
-  ));
   if (diagnostic) {
     return Response.json({
       sistema: TV_NAME,
@@ -174,6 +171,12 @@ function response(state, now, diagnostic) {
     }, { headers: { "Cache-Control": "no-store" } });
   }
 
+  const active = Object.values(state.channels).filter(channel =>
+    channel.verifiedAt && now - channel.verifiedAt < maxAge
+  );
+  const videos = (state.catalog ?? []).filter(video =>
+    now < video.verificadoAte && isRecent(video.publicadoEm, now)
+  );
   const unavailable = !active.length;
   return Response.json({
     sistema: TV_NAME,
@@ -199,7 +202,7 @@ async function refresh(state, storage, key, now, request) {
   const scheduled = [...core, ...rotation[state.rotation]];
   // Reserve the maximum for this run before making external requests. A restart
   // cannot repeatedly spend quota before saving the next refresh timestamp.
-  const reserved = scheduled.length * 2 + Math.ceil(scheduled.length * 16 / 50);
+  const reserved = scheduled.length * 2 + Math.ceil(scheduled.length * uploadsPerChannel / 50);
   if (state.units + reserved > quotaLimit) {
     state.next = now + hour;
     await storage.put(stateKey, state);
@@ -217,12 +220,16 @@ async function refresh(state, storage, key, now, request) {
     if (stop) throw new Error("consulta_pausada");
     units++;
     const url = new URL("https://www.googleapis.com/youtube/v3/" + endpoint);
-    url.search = new URLSearchParams({ ...params, key });
+    url.search = new URLSearchParams(params);
     try {
-      const result = await request(url.toString(), { signal: AbortSignal.timeout(8000) });
+      const result = await request(url.toString(), {
+        headers: { "X-Goog-Api-Key": key },
+        redirect: "error",
+        signal: AbortSignal.timeout(8000),
+      });
       const body = await result.json().catch(() => ({}));
       if (result.ok && Array.isArray(body.items)) return body.items;
-      const reason = body.error?.errors?.[0]?.reason;
+      const reason = body.error?.errors?.[0]?.reason ?? body.error?.details?.find(detail => detail.reason)?.reason;
       limited ||= quotas.has(reason) || result.status === 429;
       stop ||= limited || credentialErrors.has(reason) || result.status === 401;
       throw new Error(limited ? "cota_indisponivel" : stop ? "credencial_indisponivel" : "falha_api");
@@ -258,10 +265,10 @@ async function refresh(state, storage, key, now, request) {
           channel.identity = { id: found.id, uploads, expires: now + 14 * day };
         }
         const items = await query("playlistItems", {
-          part: "snippet,contentDetails", playlistId: channel.identity.uploads, maxResults: "16",
+          part: "snippet,contentDetails", playlistId: channel.identity.uploads, maxResults: String(uploadsPerChannel),
           fields: "items(snippet(title,description),contentDetails(videoId,videoPublishedAt))",
         });
-        const ids = new Set(items.filter(item =>
+        const ids = new Set(items.slice(0, uploadsPerChannel).filter(item =>
           videoId.test(item.contentDetails?.videoId ?? "") &&
           isRecent(item.contentDetails?.videoPublishedAt, now) &&
           isHighlight(item.snippet?.title, item.snippet?.description)
@@ -322,6 +329,9 @@ async function refresh(state, storage, key, now, request) {
     state.updatedAt = now;
     state.rotation = (state.rotation + 1) % rotation.length;
   }
+  state.catalog = rankVideos(Object.values(state.channels).flatMap(channel =>
+    (channel.videos ?? []).map(video => ({ ...video, verificadoAte: channel.verifiedAt + maxAge }))
+  ).filter(video => now < video.verificadoAte && isRecent(video.publicadoEm, now)));
   state.units = previousUnits + units;
   state.next = now + (limited ? hour : refreshed ? hour : retry);
   await storage.put(stateKey, state);

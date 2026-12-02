@@ -638,18 +638,19 @@ function countdown(){
 
 clearInterval(timer);
 
-let seconds=60;
+const hasLiveGames=allGames.some(game=>liveCodes.includes(game.fixture.status.short));
+let seconds=hasLiveGames?120:300;
 
 button.disabled=false;
 button.textContent="Atualizar • "+seconds+"s";
 
 timer=setInterval(()=>{
 
-seconds--;
+seconds=Math.max(0,seconds-1);
 
 button.textContent="Atualizar • "+seconds+"s";
 
-if(seconds<=0){
+if(seconds<=0&&!document.hidden){
 clearInterval(timer);
 loadGames();
 }
@@ -2236,7 +2237,7 @@ Gols e melhores momentos do futebol mundial.
 </p>
 
 <iframe
-src="https://www.scorebat.com/embed/videopanel/?token=NDIyODczXzE3OTU2OTExOTdfNGEzMmM3OTlhNDE2ZjlmOTczMTYwOTQ1MjFkNmM1OGVjOGE5MzZjMQ==&amp;pref=%7B%22language%22%3A%22pt-br%22%7D"
+data-src="https://www.scorebat.com/embed/videopanel/?token=NDIyODczXzE3OTU2OTExOTdfNGEzMmM3OTlhNDE2ZjlmOTczMTYwOTQ1MjFkNmM1OGVjOGE5MzZjMQ==&amp;pref=%7B%22language%22%3A%22pt-br%22%7D"
 frameborder="0"
 allowfullscreen
 allow="autoplay; fullscreen"
@@ -2255,9 +2256,12 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 </section>
 
 <script id="scorebat-loader">
-(function(d,w,s,id){
+function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat-paneljs"){
+    const painel = d.querySelector("#golsky-tv iframe[data-src]");
+    if (!painel) return;
     var js, fjs = d.getElementsByTagName(s)[0];
     if (d.getElementById(id)) return;
+    painel.src = painel.dataset.src;
     js = d.createElement(s);
     js.id = id;
     js.src = 'https://www.scorebat.com/embed/panelx.js?v=f4fksn';
@@ -2266,7 +2270,7 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
         panelSizing: 'responsive'
     };
     fjs.parentNode.insertBefore(js, fjs);
-})(document, window, 'script', 'scorebat-paneljs');
+}
 </script>
 
 <!-- FIM GOLSKY TV -->
@@ -2404,7 +2408,10 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
     });
   }
 
+  let carregando = false;
   async function carregarVideos() {
+    if (carregando || document.hidden) return;
+    carregando = true;
     try {
       const resposta = await fetch("/api/videos");
 
@@ -2469,9 +2476,14 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
     } catch (erro) {
       status.textContent =
         "Videos temporariamente indisponiveis.";
+    } finally {
+      carregando = false;
     }
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (!lista.childElementCount) carregarVideos();
+  });
   carregarVideos();
 
   setInterval(carregarVideos, 1800000);
@@ -2665,6 +2677,7 @@ function update(){
 
   if(mode==="highlights"){
 
+    if(typeof carregarScoreBat==="function") carregarScoreBat();
     info.textContent=
     "Melhores momentos do futebol mundial — ScoreBat.";
 

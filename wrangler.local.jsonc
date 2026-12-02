@@ -1,0 +1,30 @@
+{
+  "name": "golsky-local",
+  "main": "worker-local.js",
+  "compatibility_date": "2026-11-23",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/index.html"]
+  },
+  "observability": {
+    "enabled": false,
+    "head_sampling_rate": 0.01
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GOLSKY_CONTROL",
+        "class_name": "GolskyControl"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "GolskyControl"
+      ]
+    }
+  ]
+}

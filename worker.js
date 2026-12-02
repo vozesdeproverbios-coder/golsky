@@ -1,5 +1,4 @@
 import { TvFeed } from "./tv.js";
-import { mockCrest, mockEvents, mockFixtures, mockVideos } from "./mock-data.js";
 
 // GOLSKY WORKER 7.0
 // CONTROLE INTELIGENTE DE API
@@ -49,6 +48,7 @@ export class GolskyControl {
     this.ctx = ctx;
     this.env = env;
     this.ocupado = false;
+    this.consultasPendentes = new Map();
     this.tv = new TvFeed(ctx.storage);
     this.sql = ctx.storage.sql;
 
@@ -141,6 +141,16 @@ export class GolskyControl {
     }
 
     const chave = tipo + ":" + valor;
+    let consulta = this.consultasPendentes.get(chave);
+    if (!consulta) {
+      consulta = this.consultar(tipo, valor, chave, estado)
+        .finally(() => this.consultasPendentes.delete(chave));
+      this.consultasPendentes.set(chave, consulta);
+    }
+    return (await consulta).clone();
+  }
+
+  async consultar(tipo, valor, chave, estado) {
     const agora = Date.now();
 
     const registro = this.sql.exec(`
@@ -237,6 +247,7 @@ export class GolskyControl {
           "x-apisports-key":
             this.env.API_FOOTBALL_KEY.trim()
         },
+        redirect: "error",
         signal: AbortSignal.timeout(15000)
       });
 
@@ -271,8 +282,7 @@ export class GolskyControl {
       ) {
         console.error(
           "GOLSKY CONTROL:",
-          resposta.status,
-          JSON.stringify(dados.errors || {})
+          resposta.status
         );
 
         throw new Error("Falha ou limite da API");
@@ -348,9 +358,9 @@ export class GolskyControl {
 
       return json(dados);
 
-    } catch (erro) {
+    } catch {
 
-      console.error("GOLSKY:", erro.message);
+      console.error("GOLSKY: falha na consulta de futebol");
 
       this.sql.exec(`
         UPDATE controle SET bloqueio = ?
@@ -370,220 +380,233 @@ export class GolskyControl {
 // SERVIDOR PRINCIPAL
 
 export default {
+  fetch: (request, env, ctx) => handleRequest(request, env, ctx),
+};
 
-  async fetch(request, env) {
+export async function handleRequest(request, env, ctx, simulation) {
 
-    const url = new URL(request.url);
+  const url = new URL(request.url);
 
-    const simulated = env.GOLSKY_SIMULADO === "1";
+  const simulated = Boolean(simulation);
 
-    // ESCUDOS
+  // ESCUDOS
 
-    if (/^\/escudos\/\d+\.png$/.test(url.pathname)) {
+  if (/^\/escudos\/\d+\.png$/.test(url.pathname)) {
 
-      if (simulated) return mockCrest();
+    if (simulated) return simulation.mockCrest();
 
-      const id = url.pathname.split("/").pop();
+    const id = url.pathname.split("/").pop();
 
-      try {
+    try {
 
-        const imagem = await fetch(
-          "https://media.api-sports.io/football/teams/" +
-          id
-        );
-
-        if (!imagem.ok) {
-          return new Response(
-            "Escudo indisponivel",
-            { status: 404 }
-          );
-        }
-
-        return new Response(imagem.body, {
-          headers: {
-            "Content-Type": "image/png",
-            "Cache-Control": "public, max-age=86400"
-          }
-        });
-
-      } catch {
-
-        return new Response(
-          "Falha ao carregar escudo",
-          { status: 502 }
-        );
-      }
-    }
-
-    // VIDEOS
-
-    if (url.pathname === "/api/videos" || url.pathname === "/api/videos/diagnostico") {
-      const diagnostic = url.pathname.endsWith("/diagnostico");
-      if (simulated) return json(mockVideos(diagnostic));
-      if (!env.GOLSKY_CONTROL) return json({ erro: "Controlador ainda nao configurado" }, 503);
-      const id = env.GOLSKY_CONTROL.idFromName("golsky-tv-14");
-      try {
-        return await env.GOLSKY_CONTROL.get(id).fetch(
-          "https://golsky.internal/tv" + (diagnostic ? "/diagnostico" : "")
-        );
-      } catch {
-        return json({ erro: "Vídeos temporariamente indisponíveis" }, 503);
-      }
-    }
-
-    // STATUS
-
-    if (url.pathname === "/api/status") {
-
-      return json({
-        sistema: "GOLSKY",
-        status: "online",
-        versao: "7.0",
-        simulado: simulated,
-        apiConfigurada: !simulated && Boolean(env.API_FOOTBALL_KEY),
-        controleCentral: Boolean(env.GOLSKY_CONTROL),
-        cacheSegundos: CACHE_SECONDS,
-        cacheEventos: EVENTS_CACHE_SECONDS,
-        cacheFuturo: FUTURE_CACHE_SECONDS,
-        cacheOntem: YESTERDAY_CACHE_SECONDS,
-        cacheHistorico: HISTORY_CACHE_SECONDS,
-        timezone: TIMEZONE,
-        modo: "calendario-mundial",
-        calendario: true,
-        eventos: true,
-        limiteInterno: DAILY_LIMIT
-      });
-    }
-
-    // ROTAS DE FUTEBOL
-
-    if ([
-      "/api/jogos",
-      "/api/eventos",
-      "/api/controle"
-    ].includes(url.pathname)) {
-
-      if (!env.GOLSKY_CONTROL) {
-        return json({
-          erro: "Controlador ainda nao configurado"
-        }, 503);
-      }
-
-      const id = env.GOLSKY_CONTROL.idFromName(
-        "golsky-central-global"
+      const imagem = await fetch(
+        "https://media.api-sports.io/football/teams/" +
+        id
       );
 
-      const central = env.GOLSKY_CONTROL.get(id);
-
-      if (url.pathname === "/api/controle") {
-        return central.fetch(
-          "https://golsky.internal/status"
+      if (!imagem.ok) {
+        return new Response(
+          "Escudo indisponivel",
+          { status: 404 }
         );
       }
 
-      let tipo;
-      let valor;
-
-      if (url.pathname === "/api/eventos") {
-
-        tipo = "eventos";
-        valor = url.searchParams.get("id");
-
-        if (!valor ||
-            !/^[1-9]\d{0,11}$/.test(valor)) {
-          return json({
-            erro: "ID da partida invalido"
-          }, 400);
+      return new Response(imagem.body, {
+        headers: {
+          "Content-Type": "image/png",
+          "Cache-Control": "public, max-age=86400"
         }
+      });
 
-      } else {
+    } catch {
 
-        tipo = "jogos";
+      return new Response(
+        "Falha ao carregar escudo",
+        { status: 502 }
+      );
+    }
+  }
 
-        valor =
-          url.searchParams.get("data") ??
-          url.searchParams.get("date") ??
-          hojeBrasil();
+  // VIDEOS
 
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) {
-          return json({
-            erro: "Data invalida. Use AAAA-MM-DD"
-          }, 400);
-        }
+  if (url.pathname === "/api/videos" || url.pathname === "/api/videos/diagnostico") {
+    const diagnostic = url.pathname.endsWith("/diagnostico");
+    if (simulated) return json(simulation.mockVideos(diagnostic));
+    if (!env.GOLSKY_CONTROL) return json({ erro: "Controlador ainda nao configurado" }, 503);
+    const id = env.GOLSKY_CONTROL.idFromName("golsky-tv-14");
+    try {
+      const load = () => env.GOLSKY_CONTROL.get(id).fetch(
+        "https://golsky.internal/tv" + (diagnostic ? "/diagnostico" : "")
+      );
+      if (diagnostic) return await load();
+      return await edgeCache(request, ctx, "/api/videos", 60, load);
+    } catch {
+      return json({ erro: "Vídeos temporariamente indisponíveis" }, 503);
+    }
+  }
 
-        const data = new Date(
-          valor + "T00:00:00Z"
-        );
+  // STATUS
 
-        if (
-          !Number.isFinite(data.getTime()) ||
-          data.toISOString().slice(0, 10) !== valor
-        ) {
-          return json({
-            erro: "Data inexistente"
-          }, 400);
-        }
+  if (url.pathname === "/api/status") {
 
-        const diferenca = Math.round(
-          (
-            data.getTime() -
-            Date.parse(
-              hojeBrasil() + "T00:00:00Z"
-            )
-          ) / 86400000
-        );
+    return json({
+      sistema: "GOLSKY",
+      status: "online",
+      versao: "7.0",
+      simulado: simulated,
+      apiConfigurada: !simulated && Boolean(env.API_FOOTBALL_KEY),
+      controleCentral: Boolean(env.GOLSKY_CONTROL),
+      cacheSegundos: CACHE_SECONDS,
+      cacheEventos: EVENTS_CACHE_SECONDS,
+      cacheFuturo: FUTURE_CACHE_SECONDS,
+      cacheOntem: YESTERDAY_CACHE_SECONDS,
+      cacheHistorico: HISTORY_CACHE_SECONDS,
+      timezone: TIMEZONE,
+      modo: "calendario-mundial",
+      calendario: true,
+      eventos: true,
+      limiteInterno: DAILY_LIMIT
+    });
+  }
 
-        if (diferenca < -365 || diferenca > 90) {
-          return json({
-            erro: "Data fora do periodo permitido",
-            limitePassado: 365,
-            limiteFuturo: 90
-          }, 400);
-        }
-      }
+  // ROTAS DE FUTEBOL
 
-      if (simulated) {
-        return json(tipo === "eventos" ? mockEvents(valor) : mockFixtures(valor, hojeBrasil()));
-      }
+  if ([
+    "/api/jogos",
+    "/api/eventos",
+    "/api/controle"
+  ].includes(url.pathname)) {
 
-      try {
+    if (!env.GOLSKY_CONTROL) {
+      return json({
+        erro: "Controlador ainda nao configurado"
+      }, 503);
+    }
 
-        return await central.fetch(
-          "https://golsky.internal/consultar",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              tipo,
-              valor
-            })
-          }
-        );
+    const id = env.GOLSKY_CONTROL.idFromName(
+      "golsky-central-global"
+    );
 
-      } catch (erro) {
+    const central = env.GOLSKY_CONTROL.get(id);
 
-        console.error(
-          "GOLSKY CENTRAL:", erro.message
-        );
+    if (url.pathname === "/api/controle") {
+      return central.fetch(
+        "https://golsky.internal/status"
+      );
+    }
 
+    let tipo;
+    let valor;
+
+    if (url.pathname === "/api/eventos") {
+
+      tipo = "eventos";
+      valor = url.searchParams.get("id");
+
+      if (!valor ||
+          !/^[1-9]\d{0,11}$/.test(valor)) {
         return json({
-          erro: "Central temporariamente indisponivel",
-          response: []
-        }, 503);
+          erro: "ID da partida invalido"
+        }, 400);
+      }
+
+    } else {
+
+      tipo = "jogos";
+
+      valor =
+        url.searchParams.get("data") ??
+        url.searchParams.get("date") ??
+        hojeBrasil();
+
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) {
+        return json({
+          erro: "Data invalida. Use AAAA-MM-DD"
+        }, 400);
+      }
+
+      const data = new Date(
+        valor + "T00:00:00Z"
+      );
+
+      if (
+        !Number.isFinite(data.getTime()) ||
+        data.toISOString().slice(0, 10) !== valor
+      ) {
+        return json({
+          erro: "Data inexistente"
+        }, 400);
+      }
+
+      const diferenca = Math.round(
+        (
+          data.getTime() -
+          Date.parse(
+            hojeBrasil() + "T00:00:00Z"
+          )
+        ) / 86400000
+      );
+
+      if (diferenca < -365 || diferenca > 90) {
+        return json({
+          erro: "Data fora do periodo permitido",
+          limitePassado: 365,
+          limiteFuturo: 90
+        }, 400);
       }
     }
 
-    // SITE PRINCIPAL
+    if (simulated) {
+      return json(tipo === "eventos" ? simulation.mockEvents(valor) : simulation.mockFixtures(valor, hojeBrasil()));
+    }
 
-    const asset = await env.ASSETS.fetch(request);
-    if (!simulated || !asset.headers.get("Content-Type")?.includes("text/html")) return asset;
-    return new HTMLRewriter()
-      .on("#golsky-tv iframe, #scorebat-loader", { element(element) { element.remove(); } })
-      .on("#scorebat-info", {
-        element(element) { element.setInnerContent("ScoreBat desativado no modo simulado."); },
-      })
-      .transform(asset);
+    try {
+
+      const load = () => central.fetch(
+        "https://golsky.internal/consultar",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            tipo,
+            valor
+          })
+        }
+      );
+      if (tipo === "jogos" && valor === hojeBrasil()) {
+        return await edgeCache(request, ctx, "/api/jogos?data=" + valor, 30, load);
+      }
+      return await load();
+
+    } catch {
+
+      console.error("GOLSKY CENTRAL: falha no controlador");
+
+      return json({
+        erro: "Central temporariamente indisponivel",
+        response: []
+      }, 503);
+    }
   }
-};
+
+  // SITE PRINCIPAL
+
+  return env.ASSETS.fetch(request);
+}
+
+async function edgeCache(request, ctx, path, seconds, load) {
+  if (request.method !== "GET" || !ctx || !globalThis.caches?.default) return load();
+  const cache = caches.default;
+  const key = new Request(new URL(path, request.url));
+  const hit = await cache.match(key).catch(() => undefined);
+  if (hit) return hit;
+  const response = await load();
+  if (response.ok) {
+    const copy = new Response(response.clone().body, response);
+    copy.headers.set("Cache-Control", "public, max-age=" + seconds);
+    ctx.waitUntil(cache.put(key, copy).catch(() => {}));
+  }
+  return response;
+}

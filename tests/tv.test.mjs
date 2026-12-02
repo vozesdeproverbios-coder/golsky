@@ -78,8 +78,11 @@ test("compartilha a atualização, mantém cache após reiniciar e consulta outr
   let clock = now;
   const calls = [];
   const storage = memoryStorage();
-  function fakeFetch(input) {
+  function fakeFetch(input, options) {
+    assert.equal(options.headers["X-Goog-Api-Key"], "test-key");
+    assert.equal(options.redirect, "error");
     const url = new URL(input);
+    assert.equal(url.searchParams.has("key"), false);
     const type = url.pathname.split("/").pop();
     const ref = url.searchParams.get("forHandle");
     calls.push({ type, ref });

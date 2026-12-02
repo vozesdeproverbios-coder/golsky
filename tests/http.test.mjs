@@ -45,5 +45,5 @@ test("Worker local em modo simulado, sem dependências externas", { skip: !origi
   const report = await (await get("/api/videos/diagnostico")).json();
   assert.equal(report.cota.unidadesEstimadasHoje, 0);
   assert.equal(report.canais[0].identificador, "@CanalMirassolFC");
-  for (const file of ["worker.js", "mock-data.js", "tv.js", "tests/tv.test.mjs"]) await get("/" + file, 404);
+  for (const file of ["worker.js", "worker-local.js", "wrangler.local.jsonc", "mock-data.js", "tv.js", "tests/tv.test.mjs"]) await get("/" + file, 404);
 });
