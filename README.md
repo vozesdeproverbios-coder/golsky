@@ -54,3 +54,13 @@ NODE_PATH=/workspace/.golsky-tools/node_modules node --use-env-proxy tools/homol
 O processo escuta apenas em `127.0.0.1:8791`. Em `/api/status`, confirme `simulado: false` e a presença do controlador. Abra `/api/videos` uma vez e confira o saldo estimado em `/api/videos/diagnostico`. Para futebol, use `/api/jogos` uma vez e leia `/api/controle` antes de repetir. O conector só aceita as rotas HTTPS de leitura usadas pelo aplicativo e aplica as credenciais no cliente local. Em caso de bloqueio do fornecedor, respeite o horário de nova consulta.
 
 O ponto de entrada da homologação fica fora do pacote Wrangler de produção. As credenciais continuam vinculadas às origens já configuradas no gerenciador de segredos.
+
+
+Para testar em um celular ou em outro navegador, adicione a porta **8791** em **Edit Environment → HTTP Previews** e aplique a configuração à conversa. Com a prévia autenticada ativa, inicie a homologação assim:
+
+```sh
+GOLSKY_PREVIEW_AUTHENTICADO=1 NODE_PATH=/workspace/.golsky-tools/node_modules \
+  node --use-env-proxy tools/homologacao.cjs
+```
+
+Use o endereço HTTPS autenticado exibido pelo Codex. A URL de loopback funciona dentro da máquina Cloud. A prévia depende da sessão e das credenciais do ambiente.

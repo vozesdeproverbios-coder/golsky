@@ -46,7 +46,7 @@ async function main() {
     bundle: true, write: false, format: "esm", target: "es2022",
   });
   const mf = new Miniflare(convertV4MiniflareOptions({
-    host: "127.0.0.1",
+    host: process.env.GOLSKY_PREVIEW_AUTHENTICADO === "1" ? "0.0.0.0" : "127.0.0.1",
     port: 8791,
     cf: false,
     resourcePersistencePath: resolve(root, ".wrangler", "homologacao"),
