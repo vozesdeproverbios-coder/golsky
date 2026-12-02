@@ -49,7 +49,7 @@ export class GolskyControl {
     this.request = request;
     this.ocupado = false;
     this.consultasPendentes = new Map();
-    this.tv = new TvFeed(ctx.storage);
+    this.tv = new TvFeed(ctx.storage, request);
     this.sql = ctx.storage.sql;
 
     this.sql.exec(`

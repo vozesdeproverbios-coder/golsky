@@ -42,3 +42,15 @@ wrangler deploy --dry-run --outdir /tmp/golsky-build
 Fontes: [YouTube Data API](https://developers.google.com/youtube/v3/determine_quota_cost), [API-Football](https://www.api-football.com/pricing), [Cloudflare Workers](https://developers.cloudflare.com/workers/platform/limits/) e [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 Antes do lançamento, confira a cota realmente atribuída a cada conta, a cobertura da temporada no plano gratuito e as referências oficiais dos candidatos. Valide a reprodução no Brasil em dispositivos reais e as condições de uso comercial dos provedores e dos embeds. Meça o consumo de CPU, requisições e armazenamento no Cloudflare com carga representativa. A política dá prioridade à Série A e publica o próximo horário de consulta para o cliente. Veja [a auditoria e o modelo de capacidade](LANCAMENTO.md).
+
+### Homologação local com APIs reais
+
+No ambiente Cloud já configurado, use a saída HTTPS autorizada do processo Node para as chamadas dos Durable Objects:
+
+```sh
+NODE_PATH=/workspace/.golsky-tools/node_modules node --use-env-proxy tools/homologacao.cjs
+```
+
+O processo escuta apenas em `127.0.0.1:8791`. Em `/api/status`, confirme `simulado: false` e a presença do controlador. Abra `/api/videos` uma vez e confira o saldo estimado em `/api/videos/diagnostico`. Para futebol, use `/api/jogos` uma vez e leia `/api/controle` antes de repetir. O conector só aceita as rotas HTTPS de leitura usadas pelo aplicativo e aplica as credenciais no cliente local. Em caso de bloqueio do fornecedor, respeite o horário de nova consulta.
+
+O ponto de entrada da homologação fica fora do pacote Wrangler de produção. As credenciais continuam vinculadas às origens já configuradas no gerenciador de segredos.
