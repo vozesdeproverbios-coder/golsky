@@ -120,3 +120,13 @@ O endereço de produção confirmado pelo responsável é [golsky.vozesdeproverb
 | `/api/videos/diagnostico` | HTTP 404 | HTTP 200 |
 
 O código HTTP da API-Football em produção ficou indeterminado. O retorno público informa apenas indisponibilidade com cache. Na candidata, `/api/controle` expõe código HTTP, classificação e horário da última tentativa e do último sucesso, sem encaminhar o corpo do provedor. O painel apresenta o horário do cache e deixa de usar o rótulo de contagem ao vivo quando os dados estão desatualizados.
+
+### Compatibilidade e recuperação do player
+
+Em uma consulta à YouTube Data API, 12 vídeos do catálogo público foram amostrados. Todos retornaram com incorporação permitida; nenhum indicou restrição territorial ao Brasil. A permissão declarada é verificada pelo catálogo, e a decisão final de reprodução acontece no player. Sem os IDs dos vídeos do teste manual, a causa daqueles casos específicos não ficou confirmada.
+
+O player começa a carregar no clique, com reprodução inline e identificação da página de origem. A IFrame API carrega em paralelo e recebe os eventos de reprodução, de bloqueio de autoplay e de erro. Após oito segundos sem início, a interface oferece orientação sem fechar o iframe. Quando o YouTube devolve uma falha de reprodução, o iframe é removido e o botão Assistir no YouTube continua visível. Erros de permissão (101 e 150), vídeo indisponível (100), referência ausente (153) e falhas de reprodução têm mensagens próprias. Nenhuma dessas mudanças exige consultas extras à Data API durante a reprodução.
+
+Canais dos clubes com ID fixado e fontes com referência oficial são priorizados dentro das faixas do catálogo, inclusive na escolha entre duplicatas elegíveis. As verificações de privacidade, território e incorporação continuam em vigor.
+
+Os eventos do player foram testados em Chromium a 1440 e 390 px, com a IFrame API simulada. O acesso HTTPS a `www.youtube.com/iframe_api` foi bloqueado neste ambiente, portanto a reprodução real na candidata continua pendente.

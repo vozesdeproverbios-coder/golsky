@@ -72,6 +72,8 @@ const channelId = /^UC[\w-]{22}$/;
 const uploadsId = /^UU[\w-]{22}$/;
 const stateKey = "tv14";
 const uploadsPerChannel = 16;
+const officialRefs = new Set(allChannels.filter(([, , source]) => source).map(([, ref]) => ref));
+const officialIds = new Set(Object.values(clubChannelIds));
 const coreRefs = new Set(core.map(([, ref]) => ref));
 const uploadLimit = ref => coreRefs.has(ref) ? 24 : uploadsPerChannel;
 const quotaLimit = 8000;
@@ -131,6 +133,7 @@ export function rankVideos(videos) {
   const ordered = [...videos].sort((a, b) =>
     Number(mirassol(b)) - Number(mirassol(a)) ||
     Number(b.campeonato === "a") - Number(a.campeonato === "a") ||
+    Number(Boolean(b.fonteOficial)) - Number(Boolean(a.fonteOficial)) ||
     Date.parse(b.publicadoEm) - Date.parse(a.publicadoEm) || a.id.localeCompare(b.id)
   );
   const ids = new Set();
@@ -327,7 +330,7 @@ async function refresh(state, storage, key, now, request) {
   }
 
   let refreshed = 0;
-  for (const { name, channel, ids } of ready.values()) {
+  for (const [ref, { name, channel, ids }] of ready) {
     if ([...ids].some(id => !checked.has(id))) {
       channel.status = "verificacao_incompleta";
       // Drop past entries whose current permissions are known to have changed.
@@ -338,7 +341,10 @@ async function refresh(state, storage, key, now, request) {
     }
     channel.videos = [...ids].map(id => playable.get(id))
       .filter(video => video?.canalId === channel.identity.id)
-      .map(video => ({ ...video, canalCatalogo: name, clubes: findClubs(video.titulo, name) }));
+      .map(video => ({
+        ...video, canalCatalogo: name, clubes: findClubs(video.titulo, name),
+        fonteOficial: officialIds.has(video.canalId) || officialRefs.has(ref),
+      }));
     channel.verifiedAt = now;
     channel.status = "consultado";
     refreshed++;

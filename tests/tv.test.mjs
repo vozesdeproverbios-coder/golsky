@@ -173,3 +173,11 @@ test("o cache HTTP do catálogo termina antes da expiração da verificação", 
   assert.equal(response.headers.get("Cache-Control"), "public, max-age=3");
   assert.equal((await response.json()).total, 1);
 });
+
+test("prioriza canal oficial para duplicatas e mantém as prioridades do Brasileirão", () => {
+  const selected = selectVideo(video(), new Set([channel]), now);
+  const official = { ...selected, fonteOficial: true };
+  const newer = { ...selected, id: "duplicate01", publicadoEm: new Date(now).toISOString() };
+  const international = { ...official, id: "internat001", titulo: "Highlights", campeonato: null };
+  assert.deepEqual(rankVideos([newer, official, international]).map(item => item.id), [id, international.id]);
+});

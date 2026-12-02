@@ -2383,6 +2383,9 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
   margin-bottom: 15px;
 }
 #golsky-video-player a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: #4ade80;
 }
 </style>
@@ -2422,25 +2425,89 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
   }
 
   let playing = null;
-  let expirationTimer;
+  let iframeApi;
+  let preconnected = false;
+
+  function prepareConnection(event) {
+    if (preconnected || painel.dataset.simulado === "true" ||
+        !event.target.closest(".golsky-video-card")) return;
+    preconnected = true;
+    const link = document.createElement("link");
+    link.rel = "preconnect";
+    link.href = "https://www.youtube.com";
+    document.head.append(link);
+  }
+
+  lista.addEventListener("pointerover", prepareConnection);
+  lista.addEventListener("focusin", prepareConnection);
+
+  function loadIframeApi() {
+    if (window.YT?.Player) return Promise.resolve(window.YT);
+    if (!iframeApi) {
+      iframeApi = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        const previous = window.onYouTubeIframeAPIReady;
+        let settled = false;
+        const finish = (ready) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(deadline);
+          window.onYouTubeIframeAPIReady = previous;
+          if (ready) resolve(window.YT);
+          else {
+            script.remove();
+            reject(new Error("YouTube IFrame API indisponível"));
+          }
+        };
+        const deadline = setTimeout(() => finish(false), 12000);
+        window.onYouTubeIframeAPIReady = () => {
+          finish(Boolean(window.YT?.Player));
+          if (typeof previous === "function") previous();
+        };
+        script.src = "https://www.youtube.com/iframe_api";
+        script.async = true;
+        script.onerror = () => finish(false);
+        document.head.append(script);
+      }).catch(error => {
+        iframeApi = null;
+        throw error;
+      });
+    }
+    return iframeApi;
+  }
+
   function closePlayer() {
-    clearTimeout(expirationTimer);
+    const session = playing;
     playing = null;
+    if (session) {
+      clearTimeout(session.startTimer);
+      clearTimeout(session.expirationTimer);
+      session.api?.destroy();
+    }
     player.replaceChildren();
   }
+
+  player.addEventListener("golsky:close-player", closePlayer);
 
   function eligible(video) {
     return video.simulado === true ||
       (Number.isFinite(video.verificadoAte) && video.verificadoAte > Date.now());
   }
 
+  function playbackMessage(code) {
+    switch (code) {
+      case 101:
+      case 150: return "O canal não permite reproduzir este vídeo aqui.";
+      case 100: return "Este vídeo está indisponível ou foi removido.";
+      case 153: return "O YouTube não conseguiu identificar esta página.";
+      case 2:
+      case 5: return "O YouTube não conseguiu iniciar este vídeo.";
+      default: return "A reprodução no player está indisponível.";
+    }
+  }
+
   function assistir(video) {
     closePlayer();
-    if (!eligible(video)) {
-      carregarVideos();
-      return;
-    }
-
     if (video.simulado) {
       const mensagem = document.createElement("p");
       mensagem.textContent = "Vídeo simulado · " + video.titulo;
@@ -2448,36 +2515,71 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
       return;
     }
 
-    const iframe = document.createElement("iframe");
-
-    iframe.src =
-      "https://www.youtube.com/embed/" +
-      video.id + "?autoplay=1";
-
-    iframe.title = video.titulo;
-    iframe.allowFullscreen = true;
-    iframe.allow =
-      "autoplay; encrypted-media; picture-in-picture; fullscreen";
-    iframe.referrerPolicy =
-      "strict-origin-when-cross-origin";
-
     const titulo = document.createElement("h3");
     titulo.textContent = video.titulo;
-
+    const msg = document.createElement("p");
+    msg.setAttribute("role", "status");
     const link = document.createElement("a");
-    link.href =
-      "https://www.youtube.com/watch?v=" + video.id;
+    link.href = "https://www.youtube.com/watch?v=" + video.id;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = "Assistir no YouTube se necessario";
+    link.textContent = "Assistir no YouTube";
+    player.append(titulo, msg, link);
 
-    playing = video.id;
-    expirationTimer = setTimeout(closePlayer, video.verificadoAte - Date.now());
-    player.append(titulo, iframe, link);
+    if (!eligible(video)) {
+      msg.textContent = "A verificação da reprodução interna expirou.";
+      return;
+    }
+
+    const iframe = document.createElement("iframe");
+    const src = new URL("https://www.youtube.com/embed/" + video.id);
+    src.search = new URLSearchParams({
+      autoplay: "1", playsinline: "1", enablejsapi: "1", origin: location.origin,
+    });
+    iframe.src = src;
+    iframe.title = video.titulo;
+    iframe.allowFullscreen = true;
+    iframe.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    iframe.referrerPolicy = "strict-origin-when-cross-origin";
+    msg.textContent = "Carregando player do YouTube…";
+    link.after(iframe);
+
+    const session = { id: video.id };
+    playing = session;
+    const announce = (text) => {
+      if (playing !== session) return;
+      clearTimeout(session.startTimer);
+      msg.textContent = text;
+      msg.hidden = !text;
+    };
+    session.startTimer = setTimeout(() => {
+      announce("O vídeo está demorando. Toque em Reproduzir ou assista no YouTube.");
+    }, 8000);
+    session.expirationTimer = setTimeout(closePlayer, video.verificadoAte - Date.now());
+
+    loadIframeApi().then(YT => {
+      if (playing !== session) return;
+      session.api = new YT.Player(iframe, { events: {
+        onStateChange: event => { if (!session.failed && event.data === 1) announce(""); },
+        onAutoplayBlocked: () => {
+          if (!session.failed) announce("A reprodução automática foi bloqueada. Toque em Reproduzir.");
+        },
+        onError: event => {
+          if (playing !== session) return;
+          session.failed = true;
+          announce(playbackMessage(event.data));
+          session.api?.destroy();
+          session.api = null;
+          iframe.remove();
+        },
+      } });
+    }).catch(() => {
+      announce("Não foi possível verificar o player. Você pode tentar reproduzir ou abrir no YouTube.");
+    });
 
     player.scrollIntoView({
-      behavior: "smooth",
-      block: "center"
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      block: "center",
     });
   }
 
@@ -2499,7 +2601,7 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
         video => /^[a-zA-Z0-9_-]{11}$/.test(video.id) && eligible(video)
       );
 
-      if (playing && !videos.some(video => video.id === playing)) closePlayer();
+      if (playing && !videos.some(video => video.id === playing.id)) closePlayer();
       for (const video of videos) {
         if (!video.simulado) interval = Math.min(interval, Math.max(10000, video.verificadoAte - Date.now()));
       }
@@ -2826,7 +2928,7 @@ central.querySelectorAll(".gtv-btn")
 
     mode=btn.dataset.mode;
 
-    player.replaceChildren();
+    player.dispatchEvent(new Event("golsky:close-player"));
 
     update();
 
@@ -2836,7 +2938,7 @@ central.querySelectorAll(".gtv-btn")
 
 document.getElementById("gtv-clube").addEventListener("change",()=>{
   if(document.getElementById("gtv-clube").value)mode="all";
-  player.replaceChildren();
+  player.dispatchEvent(new Event("golsky:close-player"));
   update();
 });
 
