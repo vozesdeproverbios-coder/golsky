@@ -12,12 +12,16 @@ export default {
       return new Response("Simulação disponível apenas em desenvolvimento local", { status: 404 });
     }
     const response = await handleRequest(request, env, ctx, simulation);
-    if (!response.headers.get("Content-Type")?.includes("text/html")) return response;
-    return new HTMLRewriter()
-      .on("#golsky-tv iframe, #scorebat-loader", { element(element) { element.remove(); } })
-      .on("#scorebat-info", {
-        element(element) { element.setInnerContent("ScoreBat desativado no modo simulado."); },
-      })
-      .transform(response);
+    return redactSimulatedHtml(response);
   },
 };
+
+export function redactSimulatedHtml(response) {
+  if (!response.headers.get("Content-Type")?.includes("text/html")) return response;
+  return new HTMLRewriter()
+    .on("#golsky-tv iframe, #scorebat-loader", { element(element) { element.remove(); } })
+    .on("#scorebat-info", {
+      element(element) { element.setInnerContent("ScoreBat desativado no modo simulado."); },
+    })
+    .transform(response);
+}

@@ -64,3 +64,5 @@ GOLSKY_PREVIEW_AUTHENTICADO=1 NODE_PATH=/workspace/.golsky-tools/node_modules \
 ```
 
 Use o endereço HTTPS autenticado exibido pelo Codex. A URL de loopback funciona dentro da máquina Cloud. A prévia depende da sessão e das credenciais do ambiente.
+
+Para um ambiente separado no Cloudflare, veja [Homologação privada](HOMOLOGACAO-CLOUDFLARE.md).
