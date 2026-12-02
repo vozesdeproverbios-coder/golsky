@@ -186,6 +186,9 @@ function response(state, now, diagnostic) {
     now < video.verificadoAte && isRecent(video.publicadoEm, now)
   );
   const unavailable = !active.length;
+  const maximumAge = videos.reduce((seconds, video) => Math.min(seconds, Math.max(0, Math.floor(
+    (Math.min(video.verificadoAte, Date.parse(video.publicadoEm) + 7 * day) - now) / 1000
+  ))), 300);
   return Response.json({
     sistema: TV_NAME,
     fonte: "YouTube",
@@ -197,7 +200,7 @@ function response(state, now, diagnostic) {
     ...(unavailable ? { erro: "Vídeos temporariamente indisponíveis" } : {}),
   }, {
     status: unavailable ? 503 : 200,
-    headers: { "Cache-Control": unavailable ? "no-store" : "public, max-age=300" },
+    headers: { "Cache-Control": unavailable ? "no-store" : "public, max-age=" + maximumAge },
   });
 }
 

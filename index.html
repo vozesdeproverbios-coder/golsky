@@ -176,7 +176,7 @@ header{padding:12px}
 
 <button id="refresh">Atualizar partidas</button>
 
-<div id="status">Consultando partidas...</div>
+<div id="status" role="status">Consultando partidas...</div>
 
 <input
 id="search"
@@ -663,6 +663,20 @@ loadGames();
 
 }
 
+async function readGolskyJson(url, options = {}) {
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    return { response, data: await response.json() };
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+let lastScoreSnapshot = -Infinity;
+let scoreSnapshotStale = false;
+
 async function loadGames(){
 
 if(loading)return;
@@ -679,11 +693,7 @@ button.textContent="Consultando...";
 
 try{
 
-const res=await fetch("/api/jogos",{
-cache:"no-store"
-});
-
-const data=await res.json();
+const { response: res, data } = await readGolskyJson("/api/jogos", { cache:"no-store" });
 
 if(!res.ok||Object.keys(data.errors||{}).length){
 throw new Error("Consulta indisponível");
@@ -693,8 +703,15 @@ if(!Array.isArray(data.response)){
 throw new Error("Resposta inválida");
 }
 
-allGames=data.response;
 refreshAt=Date.parse(data.golsky?.proximaConsultaEm);
+const timestamp=Date.parse(data.golsky?.atualizadoEm);
+if(Number.isFinite(timestamp)&&timestamp<lastScoreSnapshot){
+refreshAt=Date.now()+10000;
+return;
+}
+if(Number.isFinite(timestamp))lastScoreSnapshot=timestamp;
+scoreSnapshotStale=Boolean(data.golsky?.desatualizado);
+allGames=data.response;
 hasData=true;
 
 applyFilters();
@@ -1641,7 +1658,7 @@ playGoal();
 
 function detectGoals(){
 
-if(!hasData)return;
+if(!hasData||scoreSnapshotStale)return;
 
 if(lastResponse===allGames)return;
 
@@ -2375,7 +2392,7 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
 
   <div id="golsky-video-player"></div>
 
-  <p id="golsky-video-status">
+  <p id="golsky-video-status" role="status">
     Carregando videos...
   </p>
 
@@ -2403,8 +2420,25 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
     tituloJogos.before(painel);
   }
 
-  function assistir(video) {
+  let playing = null;
+  let expirationTimer;
+  function closePlayer() {
+    clearTimeout(expirationTimer);
+    playing = null;
     player.replaceChildren();
+  }
+
+  function eligible(video) {
+    return video.simulado === true ||
+      (Number.isFinite(video.verificadoAte) && video.verificadoAte > Date.now());
+  }
+
+  function assistir(video) {
+    closePlayer();
+    if (!eligible(video)) {
+      carregarVideos();
+      return;
+    }
 
     if (video.simulado) {
       const mensagem = document.createElement("p");
@@ -2436,6 +2470,8 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
     link.rel = "noopener noreferrer";
     link.textContent = "Assistir no YouTube se necessario";
 
+    playing = video.id;
+    expirationTimer = setTimeout(closePlayer, video.verificadoAte - Date.now());
     player.append(titulo, iframe, link);
 
     player.scrollIntoView({
@@ -2445,21 +2481,27 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
   }
 
   let carregando = false;
+  let refreshTimer;
+  let retryAt = 0;
   async function carregarVideos() {
     if (carregando || document.hidden) return;
     carregando = true;
+    let interval = 1800000;
     try {
-      const resposta = await fetch("/api/videos");
+      const { response: resposta, data: dados } = await readGolskyJson("/api/videos");
 
       if (!resposta.ok) {
         throw new Error("Falha na API");
       }
 
-      const dados = await resposta.json();
-
       const videos = (dados.videos || []).filter(
-        video => /^[a-zA-Z0-9_-]{11}$/.test(video.id)
+        video => /^[a-zA-Z0-9_-]{11}$/.test(video.id) && eligible(video)
       );
+
+      if (playing && !videos.some(video => video.id === playing)) closePlayer();
+      for (const video of videos) {
+        if (!video.simulado) interval = Math.min(interval, Math.max(10000, video.verificadoAte - Date.now()));
+      }
 
       const selector = document.getElementById("gtv-clube");
       const previousClub = selector.value;
@@ -2516,20 +2558,24 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
         lista.appendChild(card);
       });
 
-    } catch (erro) {
-      status.textContent =
-        "Videos temporariamente indisponiveis.";
+    } catch {
+      closePlayer();
+      lista.replaceChildren();
+      status.hidden = false;
+      status.textContent = "Vídeos temporariamente indisponíveis. Tentaremos novamente.";
+      interval = 60000;
     } finally {
       carregando = false;
+      retryAt = Date.now() + interval;
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(carregarVideos, interval);
     }
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (!lista.childElementCount) carregarVideos();
+    if (!document.hidden && Date.now() >= retryAt) carregarVideos();
   });
   carregarVideos();
-
-  setInterval(carregarVideos, 1800000);
 })();
 </script>
 <!-- FIM GOLSKY TV YOUTUBE -->

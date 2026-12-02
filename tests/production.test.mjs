@@ -66,3 +66,29 @@ test("32 pedidos de placar passam pela migração SQLite e compartilham uma cham
     database.close();
   }
 });
+
+test("cache da borda respeita o limite de validade da TV e normaliza a rota", async () => {
+  const writes = [];
+  const cache = globalThis.caches;
+  globalThis.caches = { default: {
+    match: async () => undefined,
+    put: async (key, value) => writes.push([key.url, value.headers.get("Cache-Control")]),
+  } };
+  try {
+    const pending = [];
+    const env = { GOLSKY_CONTROL: {
+      idFromName: () => "tv",
+      get: () => ({ fetch: () => new Response("{}", {
+        headers: { "Cache-Control": "public, max-age=3" },
+      }) }),
+    } };
+    const response = await production.fetch(new Request("https://golsky.example/api/videos?variante=1"), env,
+      { waitUntil: promise => pending.push(promise) });
+    assert.equal(response.status, 200);
+    await Promise.all(pending);
+    assert.deepEqual(writes, [["https://golsky.example/api/videos", "public, max-age=3"]]);
+  } finally {
+    if (cache === undefined) delete globalThis.caches;
+    else globalThis.caches = cache;
+  }
+});

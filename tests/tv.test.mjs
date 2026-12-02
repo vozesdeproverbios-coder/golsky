@@ -154,5 +154,18 @@ test("compila todos os scripts inline da página", () => {
   const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
   assert.ok(scripts.length >= 10);
   scripts.forEach(([, js], index) => new vm.Script(js, { filename: "index.html script " + (index + 1) }));
-  assert.equal((html.match(/fetch\("\/api\/videos"\)/g) || []).length, 1);
+  assert.equal((html.match(/readGolskyJson\("\/api\/videos"\)/g) || []).length, 1);
+});
+
+test("o cache HTTP do catálogo termina antes da expiração da verificação", async () => {
+  const storage = memoryStorage();
+  await storage.put("tv14", {
+    next: now + hour,
+    channels: { example: { verifiedAt: now - 6 * hour + 3500 } },
+    catalog: [{ id, publicadoEm: published, verificadoAte: now + 3500 }],
+  });
+  const feed = new TvFeed(storage, () => assert.fail("o catálogo ainda está em cache"), () => now);
+  const response = await feed.handle("test-key", false);
+  assert.equal(response.headers.get("Cache-Control"), "public, max-age=3");
+  assert.equal((await response.json()).total, 1);
 });

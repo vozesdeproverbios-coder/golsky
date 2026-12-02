@@ -71,3 +71,10 @@ O teto teórico do cenário gratuito é de 4.761 usuários ativos por dia, ou ap
 - **ScoreBat.** O material público consultado descreve o serviço de vídeo. A autorização contratual para o produto monetizado e a abrangência dos direitos territoriais do painel permanecem pendentes. Confirme por escrito ou retire o painel da versão a publicar. [ScoreBat Video API](https://www.scorebat.com/video-api/)
 
 A confirmação comercial depende do responsável pelo produto e dos titulares. Também faltam testes reais de reprodução no Brasil, Safari/iOS e Chrome/Android em aparelhos, cobertura dos provedores para a temporada, medição de carga no Cloudflare e definição de uma promessa comercial de latência compatível com o plano.
+
+## Decisões de estabilização
+
+- A interface descarta respostas de placar anteriores ao último estado recebido e suspende alertas sobre dados marcados como desatualizados. As consultas de placar e TV têm prazo de 20 segundos.
+- Os caches HTTP da TV respeitam o vencimento das permissões verificadas. O navegador impede a abertura de um vídeo vencido, encerra a reprodução ao vencer a validação e retira o catálogo se a consulta falhar. A TV anuncia a falha e tenta de novo ao fim de um minuto em aba ativa.
+- Escudos válidos usam cache de borda de até um dia e prazo de cinco segundos no provedor. O cache reduz consultas ao provedor. Cada requisição de escudo que chega à aplicação ainda conta como invocação Worker.
+- A decisão de lançamento depende da evidência de direitos, da validação dos provedores reais e da aprovação expressa de publicação.

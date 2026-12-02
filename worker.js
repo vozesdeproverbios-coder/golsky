@@ -403,40 +403,26 @@ export async function handleRequest(request, env, ctx, simulation) {
 
   // ESCUDOS
 
-  if (/^\/escudos\/\d+\.png$/.test(url.pathname)) {
+  if (/^\/escudos\/\d{1,12}\.png$/.test(url.pathname)) {
 
     if (simulated) return simulation.mockCrest();
 
     const id = url.pathname.split("/").pop();
 
-    try {
-
-      const imagem = await fetch(
-        "https://media.api-sports.io/football/teams/" +
-        id
-      );
-
-      if (!imagem.ok) {
-        return new Response(
-          "Escudo indisponivel",
-          { status: 404 }
-        );
+    return edgeCache(request, ctx, url.pathname, 86400, async () => {
+      try {
+        const image = await fetch("https://media.api-sports.io/football/teams/" + id, {
+          redirect: "error", signal: AbortSignal.timeout(5000),
+        });
+        if (!image.ok) return new Response("Escudo indisponível", { status: 404 });
+        return new Response(image.body, {
+          headers: { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=86400" },
+        });
+      } catch {
+        return new Response("Falha ao carregar escudo", { status: 502 });
       }
-
-      return new Response(imagem.body, {
-        headers: {
-          "Content-Type": "image/png",
-          "Cache-Control": "public, max-age=86400"
-        }
-      });
-
-    } catch {
-
-      return new Response(
-        "Falha ao carregar escudo",
-        { status: 502 }
-      );
-    }
+    });
   }
 
   // VIDEOS
@@ -615,9 +601,11 @@ async function edgeCache(request, ctx, path, seconds, load) {
   const hit = await cache.match(key).catch(() => undefined);
   if (hit) return hit;
   const response = await load();
-  if (response.ok) {
+  const upstreamAge = /(?:^|,)\s*max-age=(\d+)/i.exec(response.headers.get("Cache-Control") ?? "");
+  const ttl = upstreamAge ? Math.min(seconds, Number(upstreamAge[1])) : seconds;
+  if (response.ok && ttl > 0) {
     const copy = new Response(response.clone().body, response);
-    copy.headers.set("Cache-Control", "public, max-age=" + seconds);
+    copy.headers.set("Cache-Control", "public, max-age=" + ttl);
     ctx.waitUntil(cache.put(key, copy).catch(() => {}));
   }
   return response;
