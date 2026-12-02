@@ -694,6 +694,7 @@ button.textContent="Consultando...";
 try{
 
 const { response: res, data } = await readGolskyJson("/api/jogos", { cache:"no-store" });
+refreshAt=Date.parse(data.golsky?.proximaConsultaEm);
 
 if(!res.ok||Object.keys(data.errors||{}).length){
 throw new Error("Consulta indisponível");
@@ -703,7 +704,6 @@ if(!Array.isArray(data.response)){
 throw new Error("Resposta inválida");
 }
 
-refreshAt=Date.parse(data.golsky?.proximaConsultaEm);
 const timestamp=Date.parse(data.golsky?.atualizadoEm);
 if(Number.isFinite(timestamp)&&timestamp<lastScoreSnapshot){
 refreshAt=Date.now()+10000;

@@ -92,3 +92,34 @@ test("cache da borda respeita o limite de validade da TV e normaliza a rota", as
     else globalThis.caches = cache;
   }
 });
+
+test("bloqueio HTML do provedor não causa uma segunda consulta nem vaza o corpo", async () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    const sql = { exec(query, ...values) {
+      const statement = database.prepare(query);
+      if (/^\s*(SELECT|PRAGMA)\b/.test(query)) return { toArray: () => statement.all(...values) };
+      statement.run(...values);
+    } };
+    let calls = 0;
+    const control = new GolskyControl({ storage: { sql } }, { API_FOOTBALL_KEY: "fake-key" }, async () => {
+      calls++;
+      return new Response("<html>provider internals</html>", { status: 403 });
+    });
+    const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+    const request = () => new Request("https://golsky.internal/consultar", {
+      method: "POST", body: JSON.stringify({ tipo: "jogos", valor: date }),
+    });
+    const first = await control.fetch(request());
+    const retryAt = Date.parse((await first.json()).golsky.proximaConsultaEm);
+    assert.equal(first.status, 503);
+    assert.ok(retryAt > Date.now() + 3590000);
+    const second = await control.fetch(request());
+    const body = await second.text();
+    assert.doesNotMatch(body, /provider internals/);
+    assert.equal(Date.parse(JSON.parse(body).golsky.proximaConsultaEm), retryAt);
+    assert.equal(calls, 1);
+  } finally {
+    database.close();
+  }
+});

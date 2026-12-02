@@ -1,4 +1,4 @@
-import { clubs, findClubs, normalize } from "./brasileirao.js";
+import { clubChannelIds, clubs, findClubs, normalize } from "./brasileirao.js";
 
 export const TV_NAME = "GOLSKY TV 14.0";
 
@@ -22,7 +22,7 @@ const rotation = [
     ["Novorizontino", "user:gremionovorizontino1", "https://gremionovorizontino.com.br/"],
     ["Athletico-PR", "@athleticoparanaense"],
     ["Coritiba", "@Coritiba"],
-    ["Red Bull Bragantino", "@redbullbragantinotvoficial", null, ["https://www.redbullbragantino.com.br/", "https://www.youtube.com/redbullbragantinotvoficial"]],
+    ["Red Bull Bragantino", "@massabrutatv", null, ["https://www.redbullbragantino.com.br/", "https://www.youtube.com/redbullbragantinotvoficial"]],
     ["Cruzeiro", "@cruzeiro"],
     ["Atlético-MG", "@atletico", "https://atletico.com.br/"],
   ],
@@ -30,7 +30,7 @@ const rotation = [
     ["Flamengo", "@flamengo"],
     ["Fluminense", "@fluminensefc", null, ["https://www.fluminense.com.br/", "https://www.youtube.com/fluminensefc"]],
     ["Botafogo", "@BotafogoTV", "https://www.botafogo.com.br/"],
-    ["Vasco", "@VascoTV"],
+    ["Vasco", "@vascodagama2108"],
     ["Grêmio", "@gremio"],
     ["Internacional", "@SCInternacional"],
     ["Bahia", "@TvBahea", "https://www.esporteclubebahia.com.br/"],
@@ -80,6 +80,7 @@ const credentialErrors = new Set(["keyInvalid", "accessNotConfigured", "ipRefere
 const highlights = /\b(highlights?|goals?|gols?|goles?|resumen|melhores momentos|resumo|resum|golazos?|tore|buts|reti)\b/;
 const exclude = /\b(preview|training|treinos?|entrevistas?|interview|react|reaction|simulacao|simulado|gameplay|efootball|pre jogo|ao vivo|live stream|palpites?)\b/;
 const brasil = /\b(brasileirao|campeonato brasileiro|brasileiro serie a|brasileiro betano)\b/;
+const otherCompetition = /\b(copinha|copa sao paulo|copa do brasil|libertadores|sul americana|paulistao|carioca|gauchao|copa sul|sub ?\d{2}|feminino|feminina|serie [bcd])\b/;
 const clips = /\b(melhores momentos|highlights?|resumo|resumen)\b/;
 
 function isHighlight(title, description = "") {
@@ -107,7 +108,8 @@ export function selectVideo(item, expectedChannels, now) {
   const region = contentDetails?.regionRestriction;
   if (region?.blocked?.includes("BR") || (region?.allowed && !region.allowed.includes("BR"))) return null;
 
-  const text = normalize(snippet.title + " " + (snippet.description ?? ""));
+  const title = normalize(snippet.title);
+  const description = normalize(snippet.description);
   return {
     id,
     titulo: snippet.title,
@@ -116,7 +118,8 @@ export function selectVideo(item, expectedChannels, now) {
     publicadoEm: snippet.publishedAt,
     imagem: snippet.thumbnails?.high?.url || snippet.thumbnails?.medium?.url || "",
     player: "https://www.youtube.com/embed/" + id,
-    campeonato: brasil.test(text) && !/\bserie [bcd]\b/.test(text) ? "a" : null,
+    campeonato: !otherCompetition.test(title) &&
+      (brasil.test(title) || (brasil.test(description) && !otherCompetition.test(description))) ? "a" : null,
     clubes: findClubs(snippet.title),
   };
 }
@@ -169,6 +172,7 @@ function response(state, now, diagnostic) {
           paginaOficial: referencia?.[0] ?? fonte ?? null,
           linkOficial: referencia?.[1] ?? null,
           canalId: channel.identity?.id ?? null,
+          idFixado: clubChannelIds[nome] ?? null,
           playlist: channel.identity?.uploads ?? null,
           estado: channel.status ?? "aguardando_rodizio",
           consultadoEm: channel.attemptedAt ? new Date(channel.attemptedAt).toISOString() : null,
@@ -261,9 +265,11 @@ async function refresh(state, storage, key, now, request) {
           now - channel.attemptedAt < day) return;
       channel.attemptedAt = now;
       try {
-        if (!channel.identity || now >= channel.identity.expires) {
+        if (!channel.identity || now >= channel.identity.expires ||
+            (clubChannelIds[name] && channel.identity.id !== clubChannelIds[name])) {
           const oldId = channel.identity?.id;
-          const lookup = ref.startsWith("@") ? { forHandle: ref }
+          const pinned = clubChannelIds[name];
+          const lookup = pinned ? { id: pinned } : ref.startsWith("@") ? { forHandle: ref }
             : ref.startsWith("user:") ? { forUsername: ref.slice(5) } : { id: ref };
           const [found] = await query("channels", {
             ...lookup, part: "contentDetails", fields: "items(id,contentDetails/relatedPlaylists/uploads)",

@@ -7,7 +7,7 @@ import { rankVideos, selectVideo, TvFeed } from "../tv.js";
 const now = Date.parse("2026-12-02T17:00:00Z");
 const hour = 3600000;
 const published = new Date(now - hour).toISOString();
-const channel = "UC" + "A".repeat(22);
+const channel = "UCiz7EFM1alBWxE2hM8k4f4Q";
 const uploads = "UU" + "A".repeat(22);
 const id = "mirassol001";
 const title = "Mirassol 2 x 1 Palmeiras | Melhores momentos do Brasileirão";
@@ -45,6 +45,10 @@ test("valida a elegibilidade do YouTube e a origem de cada vídeo", () => {
   const sample = video();
   sample.snippet.title = "Mirassol 2 x 1 Palmeiras";
   sample.snippet.description = "Melhores momentos do Brasileirão";
+  assert.equal(selectVideo(sample, expected, now).campeonato, "a");
+  sample.snippet.title = "Melhores momentos | Corinthians x Bragantino | Copinha F 2026";
+  assert.equal(selectVideo(sample, expected, now).campeonato, null);
+  sample.snippet.title = "Mirassol 3 x 0 Athletico | Melhores momentos | Brasileirão 2026";
   assert.equal(selectVideo(sample, expected, now).campeonato, "a");
 });
 
@@ -84,9 +88,9 @@ test("compartilha a atualização, mantém cache após reiniciar e consulta outr
     const url = new URL(input);
     assert.equal(url.searchParams.has("key"), false);
     const type = url.pathname.split("/").pop();
-    const ref = url.searchParams.get("forHandle");
+    const ref = url.searchParams.get("forHandle") ?? url.searchParams.get("id");
     calls.push({ type, ref });
-    if (type === "channels" && ref === "@CanalMirassolFC") {
+    if (type === "channels" && ref === channel) {
       return Response.json({ items: [{ id: channel, contentDetails: { relatedPlaylists: { uploads } } }] });
     }
     if (type === "playlistItems") {
@@ -126,8 +130,8 @@ test("compartilha a atualização, mantém cache após reiniciar e consulta outr
   assert.equal(calls.length, count);
   clock += hour;
   assert.equal((await afterRestart.handle("test-key", false)).status, 200);
-  assert.ok(calls.some(call => call.ref === "@flamengo"));
-  assert.equal(calls.filter(call => call.ref === "@CanalMirassolFC").length, 1);
+  assert.ok(calls.some(call => call.ref === "UCOa-WaNwQaoyFHLCDk7qKIw"));
+  assert.equal(calls.filter(call => call.ref === channel).length, 1);
   assert.equal(calls.filter(call => call.ref === "@geglobo").length, 1);
 });
 

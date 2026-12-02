@@ -1,5 +1,5 @@
 import { TvFeed } from "./tv.js";
-import { DAILY_LIMIT, SECONDARY_LIMIT, canSpendPrimary, planScores } from "./score-policy.js";
+import { DAILY_LIMIT, SECONDARY_LIMIT, canSpendPrimary, planScores, providerRetry } from "./score-policy.js";
 
 // GOLSKY WORKER 7.0
 // CONTROLE INTELIGENTE DE API
@@ -161,31 +161,32 @@ export class GolskyControl {
       SELECT * FROM resultados WHERE chave = ?
     `, chave).toArray()[0];
 
-    function entregar(registro, desatualizado, motivo) {
+    function entregar(registro, desatualizado, motivo, retryAt) {
       const dados = JSON.parse(registro.dados);
 
       dados.golsky = {
         ...dados.golsky,
         desatualizado,
         aviso: motivo || null,
-        proximaConsultaEm: new Date(desatualizado ? agora + 60000 : registro.validade).toISOString()
+        proximaConsultaEm: new Date(desatualizado ? retryAt : registro.validade).toISOString()
       };
 
       return json(dados);
     }
 
-    function backup(motivo) {
+    function backup(motivo, retryAt = agora + 60000) {
       if (registro &&
           agora - registro.atualizado <=
           BACKUP_SECONDS * 1000) {
-        return entregar(registro, true, motivo);
+        return entregar(registro, true, motivo, retryAt);
       }
 
       return json({
         erro: motivo,
         response: [],
         golsky: {
-          desatualizado: true
+          desatualizado: true,
+          proximaConsultaEm: new Date(retryAt).toISOString()
         }
       }, 503);
     }
@@ -211,7 +212,7 @@ export class GolskyControl {
     }
 
     if (estado.bloqueio > agora) {
-      return backup("API em espera de seguranca");
+      return backup("API em espera de seguranca", estado.bloqueio);
     }
 
     if (this.ocupado) {
@@ -261,8 +262,6 @@ export class GolskyControl {
         signal: AbortSignal.timeout(15000)
       });
 
-      const dados = await resposta.json();
-
       const saldoHeader = resposta.headers.get(
         "x-ratelimit-requests-remaining"
       );
@@ -285,8 +284,15 @@ export class GolskyControl {
         `, consumidas);
       }
 
+      if (!resposta.ok) {
+        const retryAt = providerRetry(resposta.status, resposta.headers.get("Retry-After"), saldoAPI, Date.now());
+        this.sql.exec("UPDATE controle SET bloqueio = ? WHERE id = 1", retryAt);
+        console.error("GOLSKY CONTROL: HTTP", resposta.status);
+        return backup("API temporariamente indisponivel", retryAt);
+      }
+
+      const dados = await resposta.json();
       if (
-        !resposta.ok ||
         Object.keys(dados.errors || {}).length > 0 ||
         !Array.isArray(dados.response)
       ) {
@@ -295,7 +301,9 @@ export class GolskyControl {
           resposta.status
         );
 
-        throw new Error("Falha ou limite da API");
+        const retryAt = providerRetry(dados.errors?.requests ? 429 : 503, null, saldoAPI, Date.now());
+        this.sql.exec("UPDATE controle SET bloqueio = ? WHERE id = 1", retryAt);
+        return backup("API temporariamente indisponivel", retryAt);
       }
 
       let tempoCache = CACHE_SECONDS;
@@ -374,13 +382,11 @@ export class GolskyControl {
 
       console.error("GOLSKY: falha na consulta de futebol");
 
-      this.sql.exec(`
-        UPDATE controle SET bloqueio = ?
-        WHERE id = 1
-      `, Date.now() + RETRY_SECONDS * 1000);
+      const retryAt = Date.now() + RETRY_SECONDS * 1000;
+      this.sql.exec("UPDATE controle SET bloqueio = ? WHERE id = 1", retryAt);
 
       return backup(
-        "API temporariamente indisponivel"
+        "API temporariamente indisponivel", retryAt
       );
 
     } finally {

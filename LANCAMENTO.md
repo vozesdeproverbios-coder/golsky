@@ -78,3 +78,24 @@ A confirmação comercial depende do responsável pelo produto e dos titulares. 
 - Os caches HTTP da TV respeitam o vencimento das permissões verificadas. O navegador impede a abertura de um vídeo vencido, encerra a reprodução ao vencer a validação e retira o catálogo se a consulta falhar. A TV anuncia a falha e tenta de novo ao fim de um minuto em aba ativa.
 - Escudos válidos usam cache de borda de até um dia e prazo de cinco segundos no provedor. O cache reduz consultas ao provedor. Cada requisição de escudo que chega à aplicação ainda conta como invocação Worker.
 - A decisão de lançamento depende da evidência de direitos, da validação dos provedores reais e da aprovação expressa de publicação.
+
+## Homologação da rodada de 02/12/2026
+
+A agenda pública da ESPN listou os dez jogos abaixo às 21h30 (horário de Brasília). A agenda foi usada para conferência e não alimenta os placares do produto. [Agenda pública consultada](https://site.api.espn.com/apis/site/v2/sports/soccer/bra.1/scoreboard?dates=20261202&limit=100)
+
+| Mandante | Visitante |
+| --- | --- |
+| Athletico-PR | São Paulo |
+| Bahia | Atlético-MG |
+| Cruzeiro | Internacional |
+| Flamengo | Chapecoense |
+| Grêmio | Mirassol |
+| Palmeiras | Coritiba |
+| Red Bull Bragantino | Fluminense |
+| Remo | Corinthians |
+| Santos | Botafogo |
+| Vasco | Vitória |
+
+- **YouTube Data API.** A autenticação e os IDs dos 20 clubes foram validados no provedor. O Vasco e o Red Bull Bragantino receberam IDs corrigidos. O coletor do GOLSKY, executado pelo cliente HTTP autorizado do ambiente, concluiu os quatro grupos e retornou 78 vídeos elegíveis naquele recorte, incluindo *Mirassol 3 x 0 Athletico*, publicado pelo canal do Athletico-PR. O canal do próprio Mirassol respondeu, mas não tinha vídeo elegível no recorte consultado. A execução usou cache de chamadas idênticas para limitar o consumo. O teste do Worker local retornou 503 ao consultar o YouTube a partir do Durable Object. A reprodução e o fluxo no Worker em homologação continuam pendentes.
+- **API-Football.** Tanto `/fixtures` quanto `/status` retornaram HTTP 403 com página HTML de bloqueio do Cloudflare, sem JSON nem saldo de cota. O Worker evita repetir consultas durante pelo menos uma hora após 401 ou 403, respeita `Retry-After` e aguarda o próximo dia UTC quando o provedor informa saldo zero. A interface respeita esse horário mesmo com HTTP 503. A cota interna normal permanece em 70 chamadas principais e 20 secundárias.
+- **Antes da rodada.** O reconhecimento de gols e o mecanismo de proteção foram validados com simulação. Placares e GOL FLASH em jogo real dependem de acesso autorizado à API-Football a partir do ambiente de homologação. Nenhum ajuste foi publicado em produção.

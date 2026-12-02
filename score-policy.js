@@ -48,3 +48,12 @@ export function canSpendPrimary(now, total, secondary, lastPrimary) {
   const remaining = 23 - new Date(now).getUTCHours();
   return PRIMARY_LIMIT - used > remaining || Math.floor(lastPrimary / HOUR) < hour;
 }
+
+export function providerRetry(status, retryAfter, remaining, now) {
+  const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : null;
+  const until = seconds === null ? Date.parse(retryAfter ?? "") : now + seconds * 1000;
+  const minimum = status === 401 || status === 403 ? HOUR : status === 429 ? 15 * 60000 : 180000;
+  const nextUTC = new Date(now);
+  nextUTC.setUTCHours(24, 0, 0, 0);
+  return Math.max(now + minimum, Number.isFinite(until) ? until : 0, remaining === 0 ? nextUTC.getTime() : 0);
+}

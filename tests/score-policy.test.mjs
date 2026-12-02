@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canSpendPrimary, planScores } from "../score-policy.js";
-import { clubs, findClubs } from "../brasileirao.js";
+import { canSpendPrimary, planScores, providerRetry } from "../score-policy.js";
+import { clubChannelIds, clubs, findClubs } from "../brasileirao.js";
 import { rankVideos } from "../tv.js";
 
 const now = Date.parse("2026-12-02T18:00:00Z");
@@ -34,6 +34,10 @@ test("limita rajadas, preserva horas seguintes e admite um placar na hora reserv
 
 test("mapeia a Série A de 2026 e preserva a diversidade do catálogo", () => {
   assert.equal(new Set(clubs.map(c => c[0])).size, 20);
+  assert.equal(new Set(Object.values(clubChannelIds)).size, 20);
+  assert.deepEqual(clubs.map(([name]) => name).sort(), Object.keys(clubChannelIds).sort());
+  assert.deepEqual(findClubs("Matheus Bahia marcou o gol da vitória do Inter sobre o Bragantino"), ["Red Bull Bragantino"]);
+  assert.deepEqual(findClubs("Gol do Mirassol contra o Bahia"), ["Bahia", "Mirassol"]);
   assert.deepEqual(findClubs("Athletico Paranaense 2 x 1 Vasco da Gama"), ["Athletico-PR", "Vasco"]);
   assert.deepEqual(findClubs("Palmeiras garante a vitória"), ["Palmeiras"]);
   assert.deepEqual(findClubs("Gol de pênalti", "Mirassol"), ["Mirassol"]);
@@ -48,4 +52,10 @@ test("mapeia a Série A de 2026 e preserva a diversidade do catálogo", () => {
   const ranked = rankVideos(catalog);
   assert.equal(ranked.length, 100);
   assert.ok(ranked.some(video => video.id === "remo"));
+});
+
+test("bloqueio de provedor e saldo esgotado limitam novas consultas", () => {
+  assert.equal(providerRetry(403, null, null, now), now + 60 * minute);
+  assert.equal(providerRetry(429, "1200", 1, now), now + 20 * minute);
+  assert.equal(providerRetry(429, "7200", 0, now), now + 6 * 60 * minute);
 });
