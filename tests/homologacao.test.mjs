@@ -84,3 +84,46 @@ test("a cota separada limita chamadas simultâneas e sobrevive a reinicializaç�
     db.close();
   }
 });
+
+test("homologação informa e aplica a cota escolhida dentro do limite gratuito", async t => {
+  const headers = { Authorization: basic(password) };
+  const env = {
+    GOLSKY_TEST_PASSWORD: password,
+    GOLSKY_TEST_REAL_DATA: "1",
+    GOLSKY_TEST_FOOTBALL_DAILY_LIMIT: "65",
+  };
+  const status = async overrides => (await staging.fetch(new Request(origin + "/api/status", { headers }),
+    { ...env, ...overrides })).json();
+  assert.deepEqual((await status({})).cotaHomologacao, { futebol: 65, youtube: 80 });
+  assert.equal((await status({})).ambiente, "golsky-teste");
+  assert.equal((await status({ GOLSKY_TEST_FOOTBALL_DAILY_LIMIT: "100" })).cotaHomologacao.futebol, 5);
+  assert.equal((await status({ GOLSKY_TEST_FOOTBALL_DAILY_LIMIT: "3.5" })).cotaHomologacao.futebol, 5);
+  assert.deepEqual((await status({ GOLSKY_TEST_REAL_DATA: "0" })).cotaHomologacao, { futebol: 0, youtube: 0 });
+
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let now = Date.parse("2026-12-03T23:58:00Z");
+  t.mock.method(Date, "now", () => now);
+  const ctx = { storage: { sql: { exec(query, ...args) {
+    const statement = db.prepare(query);
+    if (statement.columns().length) return { toArray: () => statement.all(...args) };
+    statement.run(...args);
+  } } } };
+  let spent = 0;
+  const upstream = () => {
+    spent++;
+    return new Response(null, { status: 204 });
+  };
+  const football = "https://v3.football.api-sports.io/fixtures";
+  const initial = new GolskyTestControl(ctx, { ...env, GOLSKY_TEST_FOOTBALL_DAILY_LIMIT: "0" }, upstream);
+  assert.equal((await initial.request(football)).status, 429);
+  assert.equal(spent, 0);
+  const controller = new GolskyTestControl(ctx, env, upstream);
+  const results = await Promise.all(Array.from({ length: 66 }, () => controller.request(football)));
+  assert.equal(results.filter(result => result.status === 204).length, 65);
+  assert.equal(results[65].status, 429);
+  assert.equal(results[65].headers.get("Retry-After"), "120");
+  now += 120000;
+  assert.equal((await controller.request(football)).status, 204);
+  assert.equal(spent, 66);
+});

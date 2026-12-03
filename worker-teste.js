@@ -1,5 +1,6 @@
 import { GolskyControl as Control, handleRequest } from "./worker.js";
 import { redactSimulatedHtml } from "./worker-local.js";
+import { PRIMARY_LIMIT } from "./score-policy.js";
 import * as simulation from "./mock-data.js";
 
 const football = {
@@ -14,6 +15,12 @@ const providers = new Map([
   ["https://v3.football.api-sports.io", football],
   ["https://www.googleapis.com", youtube],
 ]);
+
+function footballLimit(env) {
+  const setting = env.GOLSKY_TEST_FOOTBALL_DAILY_LIMIT;
+  const limit = /^\d{1,2}$/.test(setting ?? "") ? Number(setting) : NaN;
+  return limit <= PRIMARY_LIMIT ? limit : football.limit;
+}
 
 export class GolskyTestControl extends Control {
   constructor(ctx, env, upstream = fetch) {
@@ -30,17 +37,24 @@ export class GolskyTestControl extends Control {
         return new Response(null, { status: 403 });
       }
 
-      const day = new Intl.DateTimeFormat("en-CA", { timeZone: provider.zone }).format(Date.now());
+      const now = Date.now();
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: provider.zone }).format(now);
+      const limit = provider === football ? footballLimit(env) : provider.limit;
+      const overLimit = () => {
+        const next = new Date(now);
+        next.setUTCHours(24, 0, 0, 0);
+        const retryAfter = provider === football ? Math.ceil((next - now) / 1000) : 3600;
+        return new Response(null, { status: 429, headers: { "Retry-After": String(retryAfter) } });
+      };
+      if (limit === 0) return overLimit();
       const reserved = sql.exec(`
         INSERT INTO cota_homologacao VALUES (?, ?, 1)
         ON CONFLICT(provedor) DO UPDATE SET dia = excluded.dia,
           consultas = CASE WHEN dia = excluded.dia THEN consultas + 1 ELSE 1 END
         WHERE dia != excluded.dia OR consultas < ?
         RETURNING consultas
-      `, provider.name, day, provider.limit).toArray();
-      if (!reserved.length) {
-        return new Response(null, { status: 429, headers: { "Retry-After": "3600" } });
-      }
+      `, provider.name, day, limit).toArray();
+      if (!reserved.length) return overLimit();
       return upstream(url, { ...options, redirect: "error" });
     });
   }
@@ -65,7 +79,8 @@ const noStore = "private, no-store";
 export default {
   async fetch(request, env, ctx) {
     const password = env.GOLSKY_TEST_PASSWORD;
-    if (new URL(request.url).protocol !== "https:") {
+    const url = new URL(request.url);
+    if (url.protocol !== "https:") {
       return new Response("A homologação exige HTTPS.", { status: 400, headers: { "Cache-Control": noStore } });
     }
     if (!/^[a-f0-9]{64}$/i.test(password ?? "")) {
@@ -82,7 +97,17 @@ export default {
     headers.delete("Authorization");
     const real = env.GOLSKY_TEST_REAL_DATA === "1";
     const response = await handleRequest(new Request(request, { headers }), env, ctx, real ? undefined : simulation);
-    const result = real ? response : redactSimulatedHtml(response);
+    let result = real ? response : redactSimulatedHtml(response);
+    if (url.pathname === "/api/status" && response.ok) {
+      result = Response.json({
+        ...await result.json(),
+        ambiente: "golsky-teste",
+        cotaHomologacao: {
+          futebol: real ? footballLimit(env) : 0,
+          youtube: real ? youtube.limit : 0,
+        },
+      }, result);
+    }
     const output = new Response(result.body, result);
     output.headers.set("Cache-Control", noStore);
     output.headers.set("X-Robots-Tag", "noindex, nofollow");
