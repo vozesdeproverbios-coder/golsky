@@ -60,11 +60,11 @@ async function main() {
         HOMOLOGACAO_EGRESS: outbound,
         ASSETS: (request) => {
           const path = new URL(request.url).pathname;
-          if (path === "/") return new Response(readFileSync(resolve(root, "index.html")), {
-            headers: { "Content-Type": "text/html; charset=utf-8" },
+          if (path === "/" || path === "/index.html") return new Response(readFileSync(resolve(root, "index.html")), {
+            headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
           });
           if (path === "/live-match.js") return new Response(readFileSync(resolve(root, "live-match.js")), {
-            headers: { "Content-Type": "text/javascript; charset=utf-8" },
+            headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" },
           });
           return new Response(null, { status: 404 });
         },

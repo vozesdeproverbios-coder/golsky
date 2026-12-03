@@ -91,6 +91,14 @@ test("cache da borda respeita o limite de validade da TV e normaliza a rota", as
     assert.equal(response.status, 200);
     await Promise.all(pending);
     assert.deepEqual(writes, [["https://golsky.example/api/videos", "public, max-age=3"]]);
+    env.GOLSKY_CONTROL.get = () => ({ fetch: () => new Response("{}", {
+      status: 202, headers: { "Retry-After": "15", "Cache-Control": "no-store" },
+    }) });
+    const loading = await production.fetch(new Request("https://golsky.example/api/videos"), env,
+      { waitUntil: promise => pending.push(promise) });
+    assert.equal(loading.status, 202);
+    await Promise.all(pending);
+    assert.equal(writes.length, 1);
   } finally {
     if (cache === undefined) delete globalThis.caches;
     else globalThis.caches = cache;
@@ -115,8 +123,10 @@ test("bloqueio HTML do provedor não causa uma segunda consulta nem vaza o corpo
       method: "POST", body: JSON.stringify({ tipo: "jogos", valor: date }),
     });
     const first = await control.fetch(request());
-    const retryAt = Date.parse((await first.json()).golsky.proximaConsultaEm);
+    const failure = (await first.json()).golsky;
+    const retryAt = Date.parse(failure.proximaConsultaEm);
     assert.equal(first.status, 503);
+    assert.deepEqual(failure.provedor, { resultado: "acesso_recusado", http: 403 });
     assert.ok(retryAt > Date.now() + 3590000);
     const storedAt = Date.now() - 2 * 3600000;
     database.prepare("INSERT INTO resultados VALUES (?, ?, ?, ?)").run(
@@ -127,6 +137,7 @@ test("bloqueio HTML do provedor não causa uma segunda consulta nem vaza o corpo
     assert.equal(second.status, 200);
     const body = await second.text();
     assert.equal(JSON.parse(body).golsky.desatualizado, true);
+    assert.deepEqual(JSON.parse(body).golsky.provedor, failure.provedor);
     assert.doesNotMatch(body, /provider internals/);
     assert.equal(Date.parse(JSON.parse(body).golsky.proximaConsultaEm), retryAt);
     assert.equal(calls, 1);

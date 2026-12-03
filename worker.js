@@ -121,7 +121,9 @@ export class GolskyControl {
 
     const url = new URL(request.url);
     if (url.pathname === "/tv" || url.pathname === "/tv/diagnostico") {
-      return this.tv.handle(this.env.YOUTUBE_API_KEY?.trim(), url.pathname.endsWith("/diagnostico"));
+      return this.tv.handle(
+        this.env.YOUTUBE_API_KEY?.trim(), url.pathname.endsWith("/diagnostico"), this.ctx.waitUntil?.bind(this.ctx)
+      );
     }
     const estado = this.estado();
 
@@ -206,24 +208,25 @@ export class GolskyControl {
       }
     }
 
-    function entregar(registro, desatualizado, motivo, retryAt) {
+    function entregar(registro, desatualizado, motivo, retryAt, provedor) {
       const dados = JSON.parse(registro.dados);
 
       dados.golsky = {
         ...dados.golsky,
         desatualizado,
         aviso: motivo || null,
+        ...(provedor ? { provedor } : {}),
         proximaConsultaEm: new Date(desatualizado ? retryAt : registro.validade).toISOString()
       };
 
       return json(dados);
     }
 
-    function backup(motivo, retryAt = agora + 60000) {
+    function backup(motivo, retryAt = agora + 60000, provedor) {
       if (registro &&
           agora - registro.atualizado <=
           BACKUP_SECONDS * 1000) {
-        return entregar(registro, true, motivo, retryAt);
+        return entregar(registro, true, motivo, retryAt, provedor);
       }
 
       return json({
@@ -231,6 +234,7 @@ export class GolskyControl {
         response: [],
         golsky: {
           desatualizado: true,
+          ...(provedor ? { provedor } : {}),
           proximaConsultaEm: new Date(retryAt).toISOString()
         }
       }, 503);
@@ -250,7 +254,9 @@ export class GolskyControl {
       ? liveBatch(games, agora) : [];
 
     if (estado.bloqueio > agora) {
-      return backup("API em espera de seguranca", estado.bloqueio);
+      return backup("API em espera de segurança", estado.bloqueio, {
+        resultado: estado.resultadoProvedor ?? null, http: estado.httpProvedor ?? null,
+      });
     }
 
     if (!secundario && !canSpendPrimary(agora, estado.consultas, estado.secundarias, estado.ultimaPrimaria)) {
@@ -286,7 +292,7 @@ export class GolskyControl {
         "UPDATE controle SET bloqueio = ?, resultadoProvedor = ?, httpProvedor = ? WHERE id = 1",
         retryAt, outcome, providerStatus
       );
-      return backup("API temporariamente indisponivel", retryAt);
+      return backup("API temporariamente indisponível", retryAt, { resultado: outcome, http: providerStatus });
     };
 
     try {
@@ -548,6 +554,7 @@ export async function handleRequest(request, env, ctx, simulation) {
       versao: "7.0",
       simulado: simulated,
       apiConfigurada: !simulated && Boolean(env.API_FOOTBALL_KEY),
+      youtubeConfigurado: !simulated && Boolean(env.YOUTUBE_API_KEY),
       controleCentral: Boolean(env.GOLSKY_CONTROL),
       cacheSegundos: CACHE_SECONDS,
       cacheEventos: EVENTS_CACHE_SECONDS,
@@ -704,7 +711,7 @@ async function edgeCache(request, ctx, path, seconds, load) {
     upstreamAge ? Math.min(seconds, Number(upstreamAge[1])) : seconds,
     Number.isFinite(refreshAt) ? Math.floor((refreshAt - Date.now()) / 1000) : Infinity
   );
-  if (response.ok && ttl > 0) {
+  if (response.status === 200 && ttl > 0) {
     const copy = new Response(response.clone().body, response);
     copy.headers.set("Cache-Control", "public, max-age=" + ttl);
     ctx.waitUntil(cache.put(key, copy).catch(() => {}));

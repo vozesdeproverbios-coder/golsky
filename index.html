@@ -176,9 +176,18 @@ header{padding:12px}
   color: #fff;
   color-scheme: dark;
 }
+.match-dates button {
+  background: #1c304c;
+  color: #dbe8f7;
+  border: 1px solid #6684a2;
+}
 .match-dates button[aria-pressed="true"] {
-  outline: 2px solid #39e58c;
-  outline-offset: -2px;
+  background: #39e58c;
+  color: #081b12;
+  border-color: #39e58c;
+}
+.match-dates input[data-selected] {
+  border-color: #39e58c;
 }
 </style>
 </head>
@@ -393,6 +402,7 @@ function updateDate(){
     button.setAttribute("aria-pressed",String(active));
     if(active)preset=button.textContent;
   }
+  dateInput.toggleAttribute("data-selected",preset===null);
   matchHeading.textContent=preset?"Jogos de "+preset.toLocaleLowerCase("pt-BR"):"Jogos da data selecionada";
   today.textContent="📅 "+new Date(date+"T12:00:00Z").toLocaleDateString("pt-BR",{
     timeZone:TIMEZONE,weekday:"long",day:"2-digit",month:"long",year:"numeric"
@@ -758,11 +768,25 @@ async function readGolskyJson(url, options = {}, signal) {
   const deadline = setTimeout(cancel, 20000);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal });
+    if (!response.headers.get("Content-Type")?.includes("application/json")) {
+      const auth = response.status === 401 || response.status === 403;
+      throw new Error(auth
+        ? "Abra a prévia pela sua sessão do Codex para acessar os dados."
+        : "A rota de dados não retornou JSON. Verifique o endereço da prévia.", { cause: "api" });
+    }
     return { response, data: await response.json() };
   } finally {
     clearTimeout(deadline);
     signal?.removeEventListener("abort", cancel);
   }
+}
+
+function footballFailure(data) {
+  const provider = data.golsky?.provedor;
+  if (provider?.resultado === "acesso_recusado" && provider.http === 403) {
+    return "A API-Football recusou a consulta (HTTP 403).";
+  }
+  return data.erro || data.golsky?.aviso;
 }
 
 let lastScoreSnapshot = -Infinity;
@@ -832,7 +856,7 @@ if(scoreRequest!==request)return;
 refreshAt=Date.parse(data.golsky?.proximaConsultaEm);
 
 if(!res.ok||Object.keys(data.errors||{}).length){
-throw new Error("Consulta indisponível");
+throw new Error(footballFailure(data)||"Consulta indisponível.", {cause:"api"});
 }
 
 if(!Array.isArray(data.response)){
@@ -881,7 +905,7 @@ statusBox.textContent=allGames.length
 if(data.golsky?.desatualizado){
 statusBox.textContent=allGames.length+" partidas no último registro"+
 (updated?" • Salvo às "+updated:"")+" • ⚠ Dados desatualizados"+
-(data.golsky.aviso?" • "+data.golsky.aviso:"");
+(footballFailure(data)?" • "+footballFailure(data):"");
 }else if(updated){
 statusBox.textContent=statusBox.textContent.replace("Atualizado às", "Consultado às");
 }
@@ -895,10 +919,12 @@ if(scoreRequest!==request)return;
 
 statusBox.textContent=hasData
 ?"Não foi possível atualizar. Exibindo dados anteriores."
-:"Não foi possível consultar as partidas. Tentaremos novamente.";
+:"Partidas indisponíveis para a data selecionada.";
+if(error.cause==="api")statusBox.textContent+=" • "+error.message;
 if(scoreIsSimulated)statusBox.textContent+=" • Dados simulados";
 if(Number.isFinite(refreshAt)){
-statusBox.textContent+=" • Próxima tentativa às "+new Date(refreshAt).toLocaleTimeString("pt-BR",{timeZone:TIMEZONE});
+statusBox.textContent+=(chosenDate===null?" • Próxima tentativa às ":" • Nova consulta a partir de ")+
+new Date(refreshAt).toLocaleTimeString("pt-BR",{timeZone:TIMEZONE});
 }
 
 }finally{
@@ -1229,6 +1255,17 @@ return ["•","Outro acontecimento"];
 async function getEvents(id){
 
 const old=memory.get(id);
+const game=allGames.find(match=>String(match.fixture.id)===id);
+const eventsAt=Date.parse(game?.golsky?.eventosVerificadosEm);
+const expires=eventsAt+120000;
+if(!game?.golsky?.desatualizado&&Array.isArray(game?.events)&&
+   Date.now()<expires&&eventsAt>=(Date.parse(old?.data?.golsky?.atualizadoEm)||0)){
+return {
+  response:game.events,
+  partidaAtualizada:game,
+  golsky:{atualizadoEm:new Date(eventsAt).toISOString(),proximaConsultaEm:new Date(expires).toISOString()}
+};
+}
 
 if(old&&Date.now()-old.time<old.ttl){
 return old.data;
@@ -1312,6 +1349,8 @@ const data=await getEvents(id);
 
 if(token!==sequence||!dialog.open)return;
 
+shownEventsAt=Date.parse(data.golsky?.atualizadoEm)||0;
+shownMatchAt=Date.parse(data.partidaAtualizada?.golsky?.verificadoEm)||0;
 refresh.disabled=false;
 
 listBox.replaceChildren();
@@ -1413,9 +1452,14 @@ listBox.append(row);
 
 }
 
+let shownEventsAt=0;
+let shownMatchAt=0;
+
 function openEvents(g){
 
 selected=g;
+shownEventsAt=0;
+shownMatchAt=0;
 
 document.getElementById("event-match")
 .textContent=
@@ -1446,6 +1490,16 @@ const previousRender=renderGames;
 renderGames=function(list){
 
 previousRender(list);
+
+if(dialog.open&&selected){
+const game=allGames.find(match=>match.fixture.id===selected.fixture.id);
+const eventsAt=Date.parse(game?.golsky?.eventosVerificadosEm);
+const matchAt=Date.parse(game?.golsky?.verificadoEm);
+if(!game?.golsky?.desatualizado&&Array.isArray(game?.events)&&Date.now()<eventsAt+120000&&
+   eventsAt>=shownEventsAt&&(eventsAt>shownEventsAt||matchAt>shownMatchAt)){
+showEvents();
+}
+}
 
 document.querySelectorAll(".championship")
 .forEach(section=>{
@@ -2653,6 +2707,7 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
   }
 
   function assistir(video) {
+    if (!eligible(video)) return;
     closePlayer();
     if (video.simulado) {
       const mensagem = document.createElement("p");
@@ -2739,8 +2794,15 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
     try {
       const { response: resposta, data: dados } = await readGolskyJson("/api/videos");
 
+      if (resposta.status === 202 && dados.atualizando) {
+        status.hidden = false;
+        status.textContent = "Verificando os vídeos do catálogo…";
+        const seconds = Number(resposta.headers.get("Retry-After"));
+        interval = Number.isFinite(seconds) && seconds >= 15 ? seconds * 1000 : 15000;
+        return;
+      }
       if (!resposta.ok) {
-        throw new Error("Falha na API");
+        throw new Error(dados.erro || "Vídeos temporariamente indisponíveis.", { cause: "api" });
       }
 
       const videos = (dados.videos || []).filter(
@@ -2807,11 +2869,11 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
         lista.appendChild(card);
       });
 
-    } catch {
+    } catch (error) {
       closePlayer();
       lista.replaceChildren();
       status.hidden = false;
-      status.textContent = "Vídeos temporariamente indisponíveis. Tentaremos novamente.";
+      status.textContent = error.cause === "api" ? error.message : "Vídeos temporariamente indisponíveis.";
       interval = 60000;
     } finally {
       carregando = false;

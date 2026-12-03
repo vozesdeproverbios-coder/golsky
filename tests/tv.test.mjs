@@ -154,6 +154,45 @@ test("protege a cota em caso de quotaExceeded e aplica intervalo antes de tentar
   assert.equal(report.cota.unidadesEstimadasHoje, 4);
 });
 
+test("atualização lenta do catálogo mantém os vídeos verificados e sinaliza espera sem cache", async () => {
+  let clock = now;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const storage = memoryStorage();
+  await storage.put("tv14", {
+    next: now, rotation: 0, units: 0,
+    channels: { example: { verifiedAt: now, videos: [video()] } },
+    catalog: [{ id, publicadoEm: published, verificadoAte: now + 2000 }],
+  });
+  const background = new Set();
+  const keepAlive = promise => background.add(promise);
+  let calls = 0;
+  const feed = new TvFeed(storage, async () => {
+    calls++;
+    await gate;
+    return Response.json({ items: [] });
+  }, () => clock, 1);
+
+  try {
+    const cached = await feed.handle("test-key", false, keepAlive);
+    assert.equal(cached.status, 200);
+    assert.equal((await cached.json()).total, 1);
+    assert.equal(calls, 4);
+
+    clock += 2000;
+    for (const result of await Promise.all(Array.from({ length: 3 }, () => feed.handle("test-key", false, keepAlive)))) {
+      assert.equal(result.status, 202);
+      assert.equal(result.headers.get("Retry-After"), "15");
+      assert.equal(result.headers.get("Cache-Control"), "no-store");
+      assert.deepEqual(await result.json(), { atualizando: true, videos: [] });
+    }
+    assert.equal(calls, 4);
+  } finally {
+    release();
+    await Promise.all(background);
+  }
+});
+
 test("compila todos os scripts inline da página", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];

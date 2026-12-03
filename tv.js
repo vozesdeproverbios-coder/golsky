@@ -70,6 +70,7 @@ const rotation = [
 const allChannels = [...core, ...rotation.flat()];
 const hour = 3600000;
 const retry = 15 * 60000;
+const firstResponseDeadline = 8000;
 const maxAge = 6 * hour;
 const day = 24 * hour;
 const videoId = /^[\w-]{11}$/;
@@ -120,6 +121,10 @@ function expiresAt(publishedAt, league) {
 
 function isRecent(publishedAt, league, now) {
   return Date.parse(publishedAt) <= now && now < expiresAt(publishedAt, league);
+}
+
+function isVerified(video, now) {
+  return now < video.verificadoAte && isRecent(video.publicadoEm, video.campeonato, now);
 }
 
 export function selectVideo(item, expectedChannels, now) {
@@ -215,9 +220,7 @@ function response(state, now, diagnostic) {
   const active = Object.values(state.channels).filter(channel =>
     channel.verifiedAt && now - channel.verifiedAt < maxAge
   );
-  const videos = (state.catalog ?? []).filter(video =>
-    now < video.verificadoAte && isRecent(video.publicadoEm, video.campeonato, now)
-  );
+  const videos = (state.catalog ?? []).filter(video => isVerified(video, now));
   const unavailable = !active.length;
   const maximumAge = videos.reduce((seconds, video) => Math.min(seconds, Math.max(0, Math.floor(
     (Math.min(video.verificadoAte, expiresAt(video.publicadoEm, video.campeonato)) - now) / 1000
@@ -384,20 +387,21 @@ async function refresh(state, storage, key, now, request) {
   }
   state.catalog = rankVideos(Object.values(state.channels).flatMap(channel =>
     (channel.videos ?? []).map(video => ({ ...video, verificadoAte: channel.verifiedAt + maxAge }))
-  ).filter(video => now < video.verificadoAte && isRecent(video.publicadoEm, video.campeonato, now)));
+  ).filter(video => isVerified(video, now)));
   state.units = previousUnits + units;
   state.next = now + (limited ? hour : refreshed ? hour : retry);
   await storage.put(stateKey, state);
 }
 
 export class TvFeed {
-  constructor(storage, request = fetch, clock = Date.now) {
+  constructor(storage, request = fetch, clock = Date.now, firstWait = firstResponseDeadline) {
     this.storage = storage;
     this.request = request;
     this.clock = clock;
+    this.firstWait = firstWait;
   }
 
-  async handle(key, diagnostic) {
+  async handle(key, diagnostic, keepAlive) {
     if (diagnostic) return response(await this.read(), this.clock(), true);
     if (!key) return Response.json({ erro: "YouTube API não configurada" }, {
       status: 503, headers: { "Cache-Control": "no-store" },
@@ -406,7 +410,30 @@ export class TvFeed {
     if (!this.pending) {
       this.pending = this.load(key).finally(() => { this.pending = null; });
     }
-    return response(await this.pending, this.clock(), false);
+    const pending = this.pending;
+    if (!keepAlive) return response(await pending, this.clock(), false);
+    keepAlive(pending.catch(() => {}));
+
+    const state = await this.read();
+    const now = this.clock();
+    if (state.catalog?.some(video => isVerified(video, now))) {
+      return response(state, now, false);
+    }
+
+    let timer;
+    try {
+      const updated = await Promise.race([
+        pending,
+        new Promise(resolve => { timer = setTimeout(resolve, this.firstWait); }),
+      ]);
+      if (updated) return response(updated, this.clock(), false);
+      return Response.json({ atualizando: true, videos: [] }, {
+        status: 202,
+        headers: { "Cache-Control": "no-store", "Retry-After": "15" },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async read() {
