@@ -16,7 +16,7 @@ export function normalize(text) {
 const aliases = clubs.map(([name, ...variants]) => [name, [name, ...variants].map(normalize)]);
 
 export function findClubs(title, source) {
-  const text = " " + normalize(title) + " ";
+  const text = " " + normalize(title).replace(/(\d)x(?=\d)/g, "$1 x ") + " ";
   return aliases.filter(([name, names]) => name === source || names.some(alias => {
     // “Vitória” is also a common word in titles about other clubs.
     if (alias === "bahia" || alias === "vitoria") {

@@ -20,6 +20,13 @@ function match(elapsed, home, events) {
   };
 }
 
+function sqliteContext(db) {
+  return { storage: { sql: { exec(query, ...args) {
+    const statement = db.prepare(query);
+    return statement.columns().length ? { toArray: () => statement.all(...args) } : statement.run(...args);
+  } } } };
+}
+
 test("Santos segue 0×0, 1×0 aos 4, 2×0 aos 17 e 3×0 aos 27; cada gol alerta uma vez", () => {
   const tracker = new GoalTracker();
   const all = [goal(4), goal(17), goal(27)];
@@ -101,14 +108,10 @@ test("placares e lances do mesmo lote usam uma única chamada para cada atualiza
   const before = time;
   t.mock.method(Date, "now", () => time);
   try {
-    const ctx = { storage: { sql: { exec(query, ...args) {
-      const statement = db.prepare(query);
-      return statement.columns().length ? { toArray: () => statement.all(...args) } : statement.run(...args);
-    } } } };
     const sequence = [match(0, 0, []), match(4, 1, [goal(4)]), match(17, 2, [goal(4), goal(17)]),
       match(27, 3, [goal(4), goal(17), goal(27)])];
     const calls = [];
-    const controller = new GolskyControl(ctx, { API_FOOTBALL_KEY: "test-key" }, async input => {
+    const controller = new GolskyControl(sqliteContext(db), { API_FOOTBALL_KEY: "test-key" }, async input => {
       const url = new URL(input);
       const game = sequence[calls.length];
       calls.push(url);
@@ -126,6 +129,11 @@ test("placares e lances do mesmo lote usam uma única chamada para cada atualiza
       const data = await response.json();
       assert.equal(data.response[0].goals.home, score);
       assert.equal(data.response[0].fixture.status.elapsed, sequence[score].fixture.status.elapsed);
+      if (score === 0) {
+        assert.equal(calls.length, 1);
+        time = Date.parse(data.golsky.proximaConsultaEm) + 10;
+        continue;
+      }
       const events = await (await request("eventos", String(id))).json();
       assert.equal(events.response.length, score);
       assert.equal(events.partidaAtualizada.goals.home, score);
@@ -139,4 +147,38 @@ test("placares e lances do mesmo lote usam uma única chamada para cada atualiza
   } finally {
     db.close();
   }
+});
+
+test("revalida como Hoje uma agenda futura ao virar o dia em São Paulo", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let time = Date.parse("2026-12-03T02:59:00Z");
+  t.mock.method(Date, "now", () => time);
+  let calls = 0;
+  const controller = new GolskyControl(sqliteContext(db), { API_FOOTBALL_KEY: "test-key" }, async () => {
+    calls++;
+    return Response.json({ response: [] });
+  });
+  const query = async () => (await controller.fetch(new Request("https://golsky.internal/consultar", {
+    method: "POST", body: JSON.stringify({ tipo: "jogos", valor: "2026-12-03" }),
+  }))).json();
+
+  const future = await query();
+  assert.equal(future.golsky.periodo, "futuro");
+  time += 120000;
+  assert.ok(Date.parse(future.golsky.proximaConsultaEm) > time);
+  assert.equal((await query()).golsky.periodo, "hoje");
+  assert.equal(calls, 2);
+});
+
+test("agenda preserva lances recentes com o mesmo placar e não renova a idade dos lances", () => {
+  const [live] = mergeScoreBatch([match(4, 1)], [match(4, 1, [goal(4)])], start, true);
+  const [agenda] = mergeScoreBatch([live], [match(5, 1, [])], start + 30000, false);
+  assert.deepEqual(agenda.events, [goal(4)]);
+  assert.equal(agenda.golsky.eventosVerificadosEm, new Date(start).toISOString());
+  assert.equal(agenda.golsky.verificadoEm, new Date(start + 30000).toISOString());
+  const [newScore] = mergeScoreBatch([live], [match(17, 2, [])], start + 45000, false);
+  assert.equal(newScore.events, undefined);
+  const [expired] = mergeScoreBatch([live], [match(7, 1)], start + 121000, false);
+  assert.equal(expired.events, undefined);
 });

@@ -2,6 +2,8 @@ export const DAILY_LIMIT = 90;
 export const SECONDARY_LIMIT = 20;
 export const PRIMARY_LIMIT = DAILY_LIMIT - SECONDARY_LIMIT;
 
+export const LIVE_EVENTS_CACHE_MS = 120000;
+
 const live = new Set(["1H", "HT", "2H", "ET", "BT", "P", "LIVE"]);
 const HOUR = 3600000;
 
@@ -78,6 +80,7 @@ export function liveBatch(fixtures, now) {
 }
 
 export function mergeScoreBatch(previous, received, now, partial) {
+  const observedAt = new Date(now).toISOString();
   const old = new Map(previous.map(game => [game.fixture.id, game]));
   const updated = new Map(received.map(game => {
     const { lineups, statistics, players, ...compact } = game;
@@ -89,11 +92,22 @@ export function mergeScoreBatch(previous, received, now, partial) {
     if (previousStatus?.short === status.short && ["1H", "2H", "ET"].includes(status.short) &&
         Number.isInteger(previousStatus.elapsed) && Number.isInteger(status.elapsed) &&
         status.elapsed < previousStatus.elapsed) return [game.fixture.id, last];
+    const eventsAt = last?.golsky?.eventosVerificadosEm;
+    const repeatScore = last?.goals && game.goals &&
+      last.goals.home === game.goals.home && last.goals.away === game.goals.away;
+    const hasEvents = Array.isArray(game.events) && (partial || game.events.length > 0);
+    const reuseEvents = !hasEvents && repeatScore && Array.isArray(last.events) &&
+      now - Date.parse(eventsAt) < LIVE_EVENTS_CACHE_MS;
+    if (!hasEvents) {
+      if (reuseEvents) compact.events = last.events;
+      else delete compact.events;
+    }
     return [game.fixture.id, {
       ...compact,
       golsky: {
-        verificadoEm: new Date(now).toISOString(),
-        minutoDesde: sameMinute ? last.golsky?.minutoDesde ?? new Date(now).toISOString() : new Date(now).toISOString(),
+        verificadoEm: observedAt,
+        minutoDesde: sameMinute ? last.golsky?.minutoDesde ?? observedAt : observedAt,
+        ...(hasEvents ? { eventosVerificadosEm: observedAt } : reuseEvents ? { eventosVerificadosEm: eventsAt } : {}),
       },
     }];
   }));

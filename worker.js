@@ -1,6 +1,6 @@
 import { TvFeed } from "./tv.js";
 import {
-  DAILY_LIMIT, SECONDARY_LIMIT, FULL_AGENDA_SECONDS,
+  DAILY_LIMIT, SECONDARY_LIMIT, FULL_AGENDA_SECONDS, LIVE_EVENTS_CACHE_MS,
   canSpendPrimary, liveBatch, mergeScoreBatch, planScores, providerRetry,
 } from "./score-policy.js";
 
@@ -27,13 +27,13 @@ function json(data, status = 200) {
   });
 }
 
-function hojeBrasil() {
+function hojeBrasil(now = Date.now()) {
   const partes = new Intl.DateTimeFormat("en-CA", {
     timeZone: TIMEZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
-  }).formatToParts(new Date());
+  }).formatToParts(new Date(now));
 
   const obter = tipo =>
     partes.find(p => p.type === tipo).value;
@@ -188,7 +188,7 @@ export class GolskyControl {
       SELECT * FROM resultados WHERE chave = ?
     `, chave).toArray()[0];
 
-    const dataHoje = hojeBrasil();
+    const dataHoje = hojeBrasil(agora);
     const previous = registro ? JSON.parse(registro.dados) : null;
 
     if (tipo === "eventos") {
@@ -196,12 +196,12 @@ export class GolskyControl {
       const combined = agenda && JSON.parse(agenda.dados).response.find(
         game => String(game.fixture.id) === valor && Array.isArray(game.events)
       );
-      const at = Date.parse(combined?.golsky?.verificadoEm);
-      if (combined && at > (registro?.atualizado ?? 0) && agora - at < 120000) {
+      const at = Date.parse(combined?.golsky?.eventosVerificadosEm);
+      if (combined && at > (registro?.atualizado ?? 0) && agora - at < LIVE_EVENTS_CACHE_MS) {
         return json({
           response: combined.events, partidaAtualizada: matchDetails(combined),
-          golsky: { atualizadoEm: new Date(at).toISOString(), desatualizado: false, cacheSegundos: 120,
-            proximaConsultaEm: new Date(at + 120000).toISOString() },
+          golsky: { atualizadoEm: new Date(at).toISOString(), desatualizado: false, cacheSegundos: LIVE_EVENTS_CACHE_MS / 1000,
+            proximaConsultaEm: new Date(at + LIVE_EVENTS_CACHE_MS).toISOString() },
         });
       }
     }
@@ -236,7 +236,9 @@ export class GolskyControl {
       }, 503);
     }
 
-    if (registro && registro.validade > agora) {
+    const invalidForToday = tipo === "jogos" && valor === dataHoje &&
+      previous?.golsky?.periodo === "futuro";
+    if (registro && registro.validade > agora && !invalidForToday) {
       return entregar(registro, false, null);
     }
 
@@ -387,7 +389,7 @@ export class GolskyControl {
         partidaAtualizada = matchDetails({ ...game, golsky: { verificadoEm: utc, minutoDesde: utc } });
         dados.response = game.events;
         dados.results = game.events.length;
-        tempoCache = liveBatch([game], atualizado).length ? 120 : EVENTS_CACHE_SECONDS;
+        tempoCache = liveBatch([game], atualizado).length ? LIVE_EVENTS_CACHE_MS / 1000 : EVENTS_CACHE_SECONDS;
 
       } else {
 
@@ -666,8 +668,10 @@ export async function handleRequest(request, env, ctx, simulation) {
           })
         }
       );
-      if (tipo === "jogos" && valor === hojeBrasil()) {
-        return await edgeCache(request, ctx, "/api/jogos?data=" + valor, 10, load);
+      if (tipo === "jogos") {
+        const isToday = valor === hojeBrasil();
+        const cachePath = "/api/jogos?data=" + valor + (isToday ? "&periodo=hoje" : "");
+        return await edgeCache(request, ctx, cachePath, isToday ? 10 : 60, load);
       }
       return await load();
 

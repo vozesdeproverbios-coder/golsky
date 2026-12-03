@@ -156,6 +156,31 @@ summary{font-size:14px}
 header{padding:12px}
 }
 </style>
+<style>
+.match-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.match-dates input, .match-dates button {
+  min-height: 44px;
+  max-width: 100%;
+}
+.match-dates input {
+  padding: 0 8px;
+  border: 1px solid #6684a2;
+  border-radius: 8px;
+  background: #17263e;
+  color: #fff;
+  color-scheme: dark;
+}
+.match-dates button[aria-pressed="true"] {
+  outline: 2px solid #39e58c;
+  outline-offset: -2px;
+}
+</style>
 </head>
 
 <body>
@@ -169,10 +194,18 @@ header{padding:12px}
 
 <main class="wrap">
 
-<h1>Jogos de hoje</h1>
+<h1 id="match-heading">Jogos de hoje</h1>
 <p>Acompanhe partidas, horários e placares.</p>
 
 <div id="today" class="date"></div>
+
+<div class="match-dates" role="group" aria-label="Data dos jogos">
+<button type="button" data-match-day="-1" aria-pressed="false">Ontem</button>
+<button type="button" data-match-day="0" aria-pressed="true">Hoje</button>
+<button type="button" data-match-day="1" aria-pressed="false">Amanhã</button>
+<label for="match-date">Calendário</label>
+<input id="match-date" type="date" aria-label="Selecionar data dos jogos">
+</div>
 
 <button id="refresh">Atualizar partidas</button>
 
@@ -213,6 +246,13 @@ const search=document.getElementById("search");
 const filtered=document.getElementById("filtered");
 
 const TIMEZONE="America/Sao_Paulo";
+const dateInput=document.getElementById("match-date");
+const dateButtons=[...document.querySelectorAll("[data-match-day]")];
+const matchHeading=document.getElementById("match-heading");
+const brasilDate=new Intl.DateTimeFormat("en-CA",{timeZone:TIMEZONE});
+let chosenDate=null;
+let visibleDate;
+let scoreRequest=null;
 
 let timer=null;
 let loading=false;
@@ -335,15 +375,47 @@ const number=Number(id)||0;
 return palette[Math.abs(number)%palette.length];
 }
 
-function updateDate(){
-today.textContent="📅 "+new Date().toLocaleDateString("pt-BR",{
-timeZone:TIMEZONE,
-weekday:"long",
-day:"2-digit",
-month:"long",
-year:"numeric"
-});
+function addDays(date,days){
+  const display=new Date(date+"T12:00:00Z");
+  display.setUTCDate(display.getUTCDate()+days);
+  return display.toISOString().slice(0,10);
 }
+
+function updateDate(){
+  const now=brasilDate.format(new Date());
+  const date=chosenDate??now;
+  dateInput.value=date;
+  dateInput.min=addDays(now,-365);
+  dateInput.max=addDays(now,90);
+  let preset=null;
+  for(const button of dateButtons){
+    const active=addDays(now,Number(button.dataset.matchDay))===date;
+    button.setAttribute("aria-pressed",String(active));
+    if(active)preset=button.textContent;
+  }
+  matchHeading.textContent=preset?"Jogos de "+preset.toLocaleLowerCase("pt-BR"):"Jogos da data selecionada";
+  today.textContent="📅 "+new Date(date+"T12:00:00Z").toLocaleDateString("pt-BR",{
+    timeZone:TIMEZONE,weekday:"long",day:"2-digit",month:"long",year:"numeric"
+  });
+  return date;
+}
+
+function chooseDate(date){
+  const next=date===brasilDate.format(new Date())?null:date;
+  if(chosenDate===next)return;
+  chosenDate=next;
+  scoreRequest?.abort();
+  scoreRequest=null;
+  loading=false;
+  loadGames();
+}
+
+dateButtons.forEach(button=>button.addEventListener("click",()=>{
+  chooseDate(addDays(brasilDate.format(new Date()),Number(button.dataset.matchDay)));
+}));
+dateInput.addEventListener("change",()=>{
+  if(dateInput.value&&dateInput.validity.valid)chooseDate(dateInput.value);
+});
 
 function element(tag,cls,text){
 const el=document.createElement(tag);
@@ -645,6 +717,12 @@ function countdown(refreshAt){
 
 clearInterval(timer);
 
+if(chosenDate!==null){
+button.disabled=false;
+button.textContent="Atualizar partidas";
+return;
+}
+
 const hasLiveGames=allGames.some(game=>liveCodes.includes(game.fixture.status.short));
 const wait=Number.isFinite(refreshAt)
 ?Math.max(4,Math.ceil((refreshAt-Date.now())/1000))+Math.floor(Math.random()*3)
@@ -673,19 +751,23 @@ loadGames();
 
 }
 
-async function readGolskyJson(url, options = {}) {
+async function readGolskyJson(url, options = {}, signal) {
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 20000);
+  const cancel = () => controller.abort();
+  signal?.addEventListener("abort", cancel, { once:true });
+  const deadline = setTimeout(cancel, 20000);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal });
     return { response, data: await response.json() };
   } finally {
     clearTimeout(deadline);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
 let lastScoreSnapshot = -Infinity;
 let scoreSnapshotStale = false;
+let scoreIsSimulated = false;
 let scoreSnapshotAt = NaN;
 const detailUpdates = new Map();
 
@@ -723,14 +805,30 @@ loading=true;
 
 clearInterval(timer);
 
-updateDate();
+const date=updateDate();
+const request=new AbortController();
+scoreRequest=request;
+if(date!==visibleDate){
+visibleDate=date;
+lastScoreSnapshot=-Infinity;
+scoreSnapshotStale=false;
+scoreIsSimulated=false;
+hasData=false;
+allGames=[];
+detailUpdates.clear();
+games.replaceChildren();
+filtered.replaceChildren();
+statusBox.textContent="Consultando partidas...";
+}
 
 button.disabled=true;
 button.textContent="Consultando...";
 
 try{
 
-const { response: res, data } = await readGolskyJson("/api/jogos", { cache:"no-store" });
+const path=chosenDate===null?"/api/jogos":"/api/jogos?data="+encodeURIComponent(date);
+const { response: res, data } = await readGolskyJson(path, { cache:"no-store" },request.signal);
+if(scoreRequest!==request)return;
 refreshAt=Date.parse(data.golsky?.proximaConsultaEm);
 
 if(!res.ok||Object.keys(data.errors||{}).length){
@@ -748,6 +846,7 @@ return;
 }
 if(Number.isFinite(timestamp))lastScoreSnapshot=timestamp;
 scoreSnapshotStale=Boolean(data.golsky?.desatualizado);
+scoreIsSimulated=data.golsky?.simulado===true;
 scoreSnapshotAt=timestamp;
 allGames=data.response.map(game=>{
 const detail=detailUpdates.get(game.fixture.id);
@@ -775,10 +874,9 @@ timeZone:TIMEZONE
 :null;
 
 statusBox.textContent=allGames.length
-?allGames.length+" partidas hoje • "+
-liveCount+" ao vivo"+
+?allGames.length+" partidas"+(chosenDate===null?" • "+liveCount+" ao vivo":"")+
 (updated?" • Atualizado às "+updated:"")
-:"Nenhuma partida disponível para hoje.";
+:"Nenhuma partida disponível para a data.";
 
 if(data.golsky?.desatualizado){
 statusBox.textContent=allGames.length+" partidas no último registro"+
@@ -787,23 +885,29 @@ statusBox.textContent=allGames.length+" partidas no último registro"+
 }else if(updated){
 statusBox.textContent=statusBox.textContent.replace("Atualizado às", "Consultado às");
 }
-if(Number.isFinite(refreshAt)){
+if(chosenDate===null&&Number.isFinite(refreshAt)){
 statusBox.textContent+=" • Próxima consulta às "+new Date(refreshAt).toLocaleTimeString("pt-BR",{timeZone:TIMEZONE});
 }
+if(scoreIsSimulated)statusBox.textContent+=" • Dados simulados";
 
 }catch(error){
+if(scoreRequest!==request)return;
 
 statusBox.textContent=hasData
 ?"Não foi possível atualizar. Exibindo dados anteriores."
 :"Não foi possível consultar as partidas. Tentaremos novamente.";
+if(scoreIsSimulated)statusBox.textContent+=" • Dados simulados";
 if(Number.isFinite(refreshAt)){
 statusBox.textContent+=" • Próxima tentativa às "+new Date(refreshAt).toLocaleTimeString("pt-BR",{timeZone:TIMEZONE});
 }
 
 }finally{
 
+if(scoreRequest===request){
+scoreRequest=null;
 loading=false;
 countdown(refreshAt);
+}
 
 }
 
@@ -1684,6 +1788,7 @@ const notice=element(
 notice.dataset.fixtureId=g.fixture.id;
 notice.dataset.home=g.goals.home;
 notice.dataset.away=g.goals.away;
+notice.dataset.simulado=String(scoreIsSimulated);
 
 notice.append(
 element(
@@ -1725,7 +1830,7 @@ playGoal();
 }
 
 function detectGoals(){
-  if(!hasData||lastResponse===allGames)return;
+  if(chosenDate!==null||!hasData||lastResponse===allGames)return;
   lastResponse=allGames;
   const favorites=getFavorites();
   const confirmed=new Map();
@@ -2208,6 +2313,7 @@ score:score,
 fixtureId:notice.dataset.fixtureId,
 home:Number(notice.dataset.home),
 away:Number(notice.dataset.away),
+test:notice.dataset.simulado==="true",
 
 id:teamId,
 
@@ -2458,11 +2564,7 @@ function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat
   const player = document.getElementById("golsky-video-player");
   const status = document.getElementById("golsky-video-status");
 
-  const tituloJogos = Array.from(
-    document.querySelectorAll("h1,h2,h3")
-  ).find(el =>
-    el.textContent.trim().toLowerCase() === "jogos de hoje"
-  );
+  const tituloJogos = document.getElementById("match-heading");
 
   if (tituloJogos) {
     tituloJogos.before(painel);
@@ -3426,7 +3528,8 @@ return String(texto||"")
 
 function classificar(card){
 
-if(card.dataset.campeonato === "a") return ligas[0];
+const campeonato = ligas.find(liga => liga[0] === card.dataset.campeonato);
+if(campeonato) return campeonato;
 
 const titulo = limpar(
 card.querySelector("strong")?.textContent
@@ -3444,6 +3547,7 @@ const texto = titulo+" "+canal;
 
 for(const liga of ligas){
 
+if(liga[0]==="champions" && /\b(concacaf|afc|caf|ofc|feminina|feminino|women|uwcl|youth league|sub ?\d{2})\b/.test(texto))continue;
 if(!liga[3].test(texto))continue;
 
 if(liga[0]==="a" &&

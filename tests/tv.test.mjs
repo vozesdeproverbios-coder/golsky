@@ -117,7 +117,7 @@ test("compartilha a atualização, mantém cache após reiniciar e consulta outr
     assert.equal((await response.json()).total, 1);
   }
   assert.equal(calls.filter(call => call.type === "videos").length, 1);
-  assert.ok(calls.length <= 39);
+  assert.ok(calls.length <= 44);
   const diagnostic = await (await feed.handle("test-key", true)).json();
   assert.equal(diagnostic.cota.unidadesEstimadasHoje, calls.length);
   assert.equal(diagnostic.canais[0].canalId, channel);
@@ -187,4 +187,65 @@ test("prioriza canal oficial para duplicatas e mantém as prioridades do Brasile
   const newer = { ...selected, id: "duplicate01", publicadoEm: new Date(now).toISOString() };
   const international = { ...official, id: "internat001", titulo: "Highlights", campeonato: null };
   assert.deepEqual(rankVideos([newer, official, international]).map(item => item.id), [id, international.id]);
+});
+
+test("usa a competição do clipe em vez da publicidade e filtra conteúdo editorial", () => {
+  const sample = video();
+  const expected = new Set([channel]);
+  const promo = "Assista a todos os jogos ao vivo da Champions League só na HBO Max.";
+  sample.snippet.title = "VASCO 3X0 VITÓRIA";
+  sample.snippet.description = "Veja os melhores momentos da última rodada do Campeonato Brasileiro!\n\n" + promo;
+  const selected = selectVideo(sample, expected, now);
+  assert.equal(selected.campeonato, "a");
+  assert.deepEqual(selected.clubes, ["Vasco", "Vitória"]);
+  sample.snippet.title = "Olha o gol do Vasco #shorts";
+  sample.snippet.description = promo;
+  assert.equal(selectVideo(sample, expected, now).campeonato, null);
+  for (const title of ["Bastidores dos gols do Vasco", "Enquete dos melhores gols", "De Placa: melhores momentos da rodada"]) {
+    sample.snippet.title = title;
+    assert.equal(selectVideo(sample, expected, now), null);
+  }
+  sample.snippet.title = "CONCACAF Champions League highlights";
+  assert.equal(selectVideo(sample, expected, now).campeonato, null);
+});
+
+test("verifica clipes da Champions com até 14 dias e reserva espaço no catálogo", async () => {
+  const sample = video();
+  const source = "UCyGa1YEx9ST66rYrJTGIKOw";
+  const description = "#ChampionsLeague #UEFA #Soccer";
+  sample.snippet = {
+    ...sample.snippet, channelId: source, title: "Every Neymar Goal 🇧🇷", description,
+    publishedAt: new Date(now - 9 * 24 * hour).toISOString(),
+  };
+  const calls = [];
+  const feed = new TvFeed(memoryStorage(), async input => {
+    const url = new URL(input);
+    const type = url.pathname.split("/").pop();
+    calls.push(type);
+    if (type === "channels" && url.searchParams.get("id") === source) {
+      return Response.json({ items: [{ id: source, contentDetails: { relatedPlaylists: { uploads } } }] });
+    }
+    if (type === "playlistItems") {
+      assert.equal(url.searchParams.get("maxResults"), "40");
+      return Response.json({ items: [{
+        snippet: sample.snippet,
+        contentDetails: { videoId: id, videoPublishedAt: sample.snippet.publishedAt },
+      }] });
+    }
+    return Response.json({ items: type === "videos" ? [sample] : [] });
+  }, () => now);
+  const response = await feed.handle("test-key", false);
+  assert.equal(response.status, 200);
+  const [selected] = (await response.json()).videos;
+  assert.equal(selected.campeonato, "champions");
+  assert.equal(selected.fonteOficial, true);
+  assert.equal(calls.filter(type => type === "videos").length, 1);
+  const crowded = Array.from({ length: 101 }, (_, index) => ({
+    id: "br-" + index, titulo: "Gols da rodada", campeonato: "a", publicadoEm: published,
+  }));
+  assert.ok(rankVideos([...crowded, selected]).includes(selected));
+  sample.contentDetails.regionRestriction = { blocked: ["BR"] };
+  assert.equal(selectVideo(sample, new Set([source]), now), null);
+  delete sample.contentDetails.regionRestriction;
+  assert.equal(selectVideo(sample, new Set([source]), now + 5 * 24 * hour), null);
 });
