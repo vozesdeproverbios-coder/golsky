@@ -33,7 +33,12 @@ export function planScores(fixtures, now, primaryUsed) {
       }
     }
   }
-  if (brazil) return { seconds: 180, mode: "brasileirao" };
+  if (brazil) {
+    const openSlots = budget - reserve;
+    // Prioritize a two-hour prime-time window without spending other hours' reserve.
+    const seconds = Math.max(120, Math.min(300, Math.ceil(7200 / openSlots)));
+    return { seconds, mode: "brasileirao" };
+  }
   const toBrazilKickoff = Math.ceil((brazilKickoff - now) / 1000);
   if (active && toBrazilKickoff >= 720) return { seconds: 720, mode: "ao_vivo" };
   const toKickoff = Math.ceil((kickoff - now) / 1000);
@@ -56,4 +61,41 @@ export function providerRetry(status, retryAfter, remaining, now) {
   const nextUTC = new Date(now);
   nextUTC.setUTCHours(24, 0, 0, 0);
   return Math.max(now + minimum, Number.isFinite(until) ? until : 0, remaining === 0 ? nextUTC.getTime() : 0);
+}
+
+export const FULL_AGENDA_SECONDS = 600;
+
+export function liveBatch(fixtures, now) {
+  const hot = fixtures.filter(game => {
+    const id = game.fixture?.id;
+    if (!Number.isSafeInteger(id) || id < 1) return false;
+    const status = game.fixture.status?.short;
+    const sinceKickoff = now - Date.parse(game.fixture.date);
+    return live.has(status) || (status === "NS" && sinceKickoff >= -60000 && sinceKickoff <= 15 * 60000);
+  });
+  hot.sort((a, b) => Number(b.league?.id === 71) - Number(a.league?.id === 71));
+  return [...new Set(hot.map(game => game.fixture.id))].slice(0, 20);
+}
+
+export function mergeScoreBatch(previous, received, now, partial) {
+  const old = new Map(previous.map(game => [game.fixture.id, game]));
+  const updated = new Map(received.map(game => {
+    const { lineups, statistics, players, ...compact } = game;
+    const last = old.get(game.fixture.id);
+    const status = game.fixture.status;
+    const sameMinute = last?.fixture.status.short === status.short &&
+      last.fixture.status.elapsed === status.elapsed && last.fixture.status.extra === status.extra;
+    const previousStatus = last?.fixture.status;
+    if (previousStatus?.short === status.short && ["1H", "2H", "ET"].includes(status.short) &&
+        Number.isInteger(previousStatus.elapsed) && Number.isInteger(status.elapsed) &&
+        status.elapsed < previousStatus.elapsed) return [game.fixture.id, last];
+    return [game.fixture.id, {
+      ...compact,
+      golsky: {
+        verificadoEm: new Date(now).toISOString(),
+        minutoDesde: sameMinute ? last.golsky?.minutoDesde ?? new Date(now).toISOString() : new Date(now).toISOString(),
+      },
+    }];
+  }));
+  return partial ? previous.map(game => updated.get(game.fixture.id) ?? game) : [...updated.values()];
 }

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -155,9 +156,15 @@ test("protege a cota em caso de quotaExceeded e aplica intervalo antes de tentar
 
 test("compila todos os scripts inline da página", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.ok(scripts.length >= 10);
-  scripts.forEach(([, js], index) => new vm.Script(js, { filename: "index.html script " + (index + 1) }));
+  scripts.forEach(([, attributes, js], index) => {
+    if (attributes.includes('type="module"')) {
+      execFileSync(process.execPath, ["--input-type=module", "--check"], { input: js });
+    } else {
+      new vm.Script(js, { filename: "index.html script " + (index + 1) });
+    }
+  });
   assert.equal((html.match(/readGolskyJson\("\/api\/videos"\)/g) || []).length, 1);
 });
 

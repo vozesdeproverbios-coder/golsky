@@ -45,9 +45,9 @@ A auditoria das 34 pendências encontrou cinco identificadores em formato consul
 
 ## Cadência e GOL FLASH
 
-- Com partida da Série A em andamento e margem de cota, o Worker agenda a próxima consulta em 180 segundos. Em outros jogos ao vivo, usa 720 segundos e antecipa a consulta se a Série A estiver prestes a começar. Fora dos jogos, consulta na hora prevista para o início ou em até uma hora.
+- Com partida da Série A em andamento e margem de cota, o Worker agenda a próxima consulta em 120 a 300 segundos, conforme o orçamento restante. Em outros jogos ao vivo, usa 720 segundos e antecipa a consulta se a Série A estiver prestes a começar. Fora dos jogos, consulta na hora prevista para o início ou em até uma hora.
 - Um Durable Object coordena a cota entre visitantes. O limite diário interno é de 70 consultas do placar de hoje e 20 secundárias. Quando a margem diminui, o Worker reserva chamadas para as horas seguintes em UTC. Um cache na borda de até 10 segundos e a previsão entregue ao navegador evitam que cada aba determine a cadência do provedor.
-- A janela nominal de detecção durante a prioridade é de cerca de três minutos, mais o atraso do provedor, até 10 segundos de borda e o tempo de rede. Atrasos aumentam quando a cota entra em reserva, o provedor falha ou a aba permanece oculta. O alerta também reconhece o primeiro gol depois que o navegador viu a partida como programada.
+- A janela nominal de detecção durante a prioridade acompanha a cadência de 2 a 5 minutos, além do atraso do provedor, da borda e da rede. Atrasos aumentam quando a cota entra em reserva, o provedor falha ou a aba permanece oculta. O alerta também reconhece o primeiro gol depois que o navegador viu a partida como programada.
 
 ## Capacidade e custo
 
@@ -130,3 +130,19 @@ O player começa a carregar no clique, com reprodução inline e identificação
 Canais dos clubes com ID fixado e fontes com referência oficial são priorizados dentro das faixas do catálogo, inclusive na escolha entre duplicatas elegíveis. As verificações de privacidade, território e incorporação continuam em vigor.
 
 Os eventos do player foram testados em Chromium a 1440 e 390 px, com a IFrame API simulada. O acesso HTTPS a `www.youtube.com/iframe_api` foi bloqueado neste ambiente, portanto a reprodução real na candidata continua pendente.
+
+### Investigação de Santos × Botafogo · 02/12/2026
+
+O relato de campo registrou 1 × 0 e minuto 11 parados, embora a lista de lances já exibisse os gols de Everton aos 4 e aos 17. A fonte independente consultada registrou Everton aos 4, 17 e 27 e Rollheiser aos 90+1, com resultado final de 4 × 0. Isso confirma a evolução do jogo, mas o teste direto do fixture 1492488 na API-Football pela homologação retornou 403. A origem exata do atraso do provedor em produção naquela janela permanece indeterminada. [Registro da ESPN](https://www.espn.com.br/futebol/partida/_/jogoId/401841346)
+
+A implementação anterior obtinha a agenda e os lances em rotas diferentes, com validade própria para cada cache. O GOL FLASH observava só o vetor de placares renderizado e iniciava em favoritos quando não havia preferência salva. Um retorno 200 com dados reaproveitados não representa uma nova consulta bem-sucedida.
+
+A candidata passou a usar uma chamada para até 20 partidas perto do início ou em andamento, priorizando a Série A. O endpoint por IDs retorna placar, minuto e lances juntos. A agenda completa continua sendo atualizada periodicamente para incluir partidas fora do lote. Quando há lances recentes no cache da mesma partida, o modal os reutiliza. Para detalhes avulsos, a API retorna placar e minuto junto com os lances. O Worker mantém o minuto mais recente ao receber uma regressão no mesmo tempo de jogo. A tela mostra a hora da consulta e sinaliza registros antigos ou minutos sem avanço, sem estimar o relógio. Se o provedor recusar o lote no plano, o controlador volta à agenda sem consumir retentativas imediatas. Resultados 403 e 429 continuam sob pausa. [Documentação de fixtures](https://www.api-football.com/documentation-v3)
+
+O flash visual começa habilitado para todos os times e respeita a preferência de favoritos já salva. Em mobile e desktop, o visitante precisa acionar o botão de som para o navegador liberar o áudio. O detector compara placar e lances na mesma observação, deduplica os eventos, suprime gols antigos ou cancelados já conhecidos e fecha o alerta de um placar que foi corrigido. Se faltarem lances, exige duas consultas distintas com o mesmo aumento e avanço do relógio. Uma decisão de VAR posterior pode invalidar um aviso que já foi exibido. O sistema retira esse aviso assim que recebe o placar corrigido.
+
+A cota interna continua em 70 consultas principais mais 20 secundárias por dia. Uma janela de duas horas a cada dois minutos usa cerca de 60 consultas compartilhadas, mais a inicial. Uma consulta por minuto em uma partida de 90 minutos consumiria cerca de 90 consultas só para aquele intervalo. Por isso, não oferecemos cadência de um minuto durante toda a rodada no gratuito. A reserva diária pode aumentar o intervalo. A homologação isolada mantém o teto de cinco consultas diárias de futebol e permite uma amostragem curta com dados reais. [Plano da API-Football](https://www.api-football.com/pricing)
+
+O cenário de capacidade anterior usa três minutos por atualização de placar. Em um pico de dois minutos, uma sessão de 30 minutos pode somar 16 consultas de placar e 26 invocações totais por usuário com as demais premissas. O cache continua compartilhando a consulta externa. O limite de 100 mil invocações diárias de Workers Free permite cerca de 3.846 sessões diárias nesse cenário de pico, antes de aplicar margem. [Limites do Workers Free](https://developers.cloudflare.com/workers/platform/limits/)
+
+A sequência 0 × 0 → 1 × 0 → 2 × 0 → 3 × 0, o minuto 11 sem avanço, a chegada do gol de 17 antes do placar, VAR, deduplicação, quota e atualização automática foram exercitados com dados simulados. Para publicação, ainda falta medir durante uma partida real o tempo entre lance, atualização do provedor, resposta do Worker e flash no navegador. A recusa 403 no ambiente de homologação impede essa medição.

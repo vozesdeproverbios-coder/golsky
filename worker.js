@@ -1,5 +1,8 @@
 import { TvFeed } from "./tv.js";
-import { DAILY_LIMIT, SECONDARY_LIMIT, canSpendPrimary, planScores, providerRetry } from "./score-policy.js";
+import {
+  DAILY_LIMIT, SECONDARY_LIMIT, FULL_AGENDA_SECONDS,
+  canSpendPrimary, liveBatch, mergeScoreBatch, planScores, providerRetry,
+} from "./score-policy.js";
 
 // GOLSKY WORKER 7.0
 // CONTROLE INTELIGENTE DE API
@@ -18,7 +21,8 @@ function json(data, status = 200) {
   return Response.json(data, {
     status,
     headers: {
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-store",
+      ...(data.golsky?.proximaConsultaEm ? { "X-Golsky-Refresh-At": data.golsky.proximaConsultaEm } : {}),
     }
   });
 }
@@ -37,6 +41,16 @@ function hojeBrasil() {
   return obter("year") + "-" +
     obter("month") + "-" +
     obter("day");
+}
+
+function matchDetails(game) {
+  return { fixture: game.fixture, goals: game.goals, golsky: game.golsky };
+}
+
+function nextUtcBoundary(now, nextDay) {
+  const date = new Date(now);
+  date.setUTCHours(nextDay ? 24 : date.getUTCHours() + 1, 0, 0, 0);
+  return date.getTime();
 }
 
 // CONTROLADOR CENTRAL
@@ -69,6 +83,7 @@ export class GolskyControl {
       ["resultadoProvedor", "TEXT"],
       ["httpProvedor", "INTEGER"],
       ["ultimoSucesso", "INTEGER"],
+      ["loteRecusadoDia", "TEXT"],
     ]) {
       if (!columns.has(name)) this.sql.exec(`ALTER TABLE controle ADD COLUMN ${name} ${definition}`);
     }
@@ -173,6 +188,24 @@ export class GolskyControl {
       SELECT * FROM resultados WHERE chave = ?
     `, chave).toArray()[0];
 
+    const dataHoje = hojeBrasil();
+    const previous = registro ? JSON.parse(registro.dados) : null;
+
+    if (tipo === "eventos") {
+      const agenda = this.sql.exec("SELECT dados FROM resultados WHERE chave = ?", "jogos:" + dataHoje).toArray()[0];
+      const combined = agenda && JSON.parse(agenda.dados).response.find(
+        game => String(game.fixture.id) === valor && Array.isArray(game.events)
+      );
+      const at = Date.parse(combined?.golsky?.verificadoEm);
+      if (combined && at > (registro?.atualizado ?? 0) && agora - at < 120000) {
+        return json({
+          response: combined.events, partidaAtualizada: matchDetails(combined),
+          golsky: { atualizadoEm: new Date(at).toISOString(), desatualizado: false, cacheSegundos: 120,
+            proximaConsultaEm: new Date(at + 120000).toISOString() },
+        });
+      }
+    }
+
     function entregar(registro, desatualizado, motivo, retryAt) {
       const dados = JSON.parse(registro.dados);
 
@@ -207,24 +240,29 @@ export class GolskyControl {
       return entregar(registro, false, null);
     }
 
-    const secundario =
-      tipo === "eventos" || valor !== hojeBrasil();
+    const secundario = tipo === "eventos" || valor !== dataHoje;
+    const games = !secundario ? previous?.response ?? [] : [];
+    const lastAgenda = Date.parse(previous?.golsky?.agendaConsultadaEm);
+    const batch = !secundario && estado.loteRecusadoDia !== estado.dia &&
+        agora - lastAgenda < FULL_AGENDA_SECONDS * 1000
+      ? liveBatch(games, agora) : [];
 
     if (estado.bloqueio > agora) {
       return backup("API em espera de seguranca", estado.bloqueio);
     }
 
     if (!secundario && !canSpendPrimary(agora, estado.consultas, estado.secundarias, estado.ultimaPrimaria)) {
-      return backup("Reserva diaria de placares");
+      const spent = estado.consultas - estado.secundarias;
+      return backup("Reserva diaria de placares", nextUtcBoundary(agora, spent >= DAILY_LIMIT - SECONDARY_LIMIT));
     }
 
     if (estado.consultas >= DAILY_LIMIT) {
-      return backup("Limite interno diario atingido");
+      return backup("Limite interno diario atingido", nextUtcBoundary(agora, true));
     }
 
     if (secundario &&
         estado.secundarias >= SECONDARY_LIMIT) {
-      return backup("Limite de consultas secundarias");
+      return backup("Limite de consultas secundarias", nextUtcBoundary(agora, true));
     }
 
     if (this.ocupado) {
@@ -232,7 +270,7 @@ export class GolskyControl {
     }
 
     if (agora - estado.ultima < MIN_INTERVAL) {
-      return backup("Intervalo de seguranca");
+      return backup("Intervalo de seguranca", estado.ultima + MIN_INTERVAL);
     }
 
     if (!this.env.API_FOOTBALL_KEY) {
@@ -262,18 +300,19 @@ export class GolskyControl {
         WHERE id = 1
       `, secundario ? 1 : 0, agora, secundario ? 1 : 0, agora);
 
-      const endereco = new URL(
-        tipo === "eventos"
-          ? "https://v3.football.api-sports.io/fixtures/events"
-          : "https://v3.football.api-sports.io/fixtures"
-      );
+      const endereco = new URL("https://v3.football.api-sports.io/fixtures");
+      endereco.searchParams.set("timezone", TIMEZONE);
+      if (tipo === "eventos") endereco.searchParams.set("id", valor);
+      else if (batch.length) endereco.searchParams.set("ids", batch.join("-"));
+      else endereco.searchParams.set("date", valor);
 
-      if (tipo === "eventos") {
-        endereco.searchParams.set("fixture", valor);
-      } else {
-        endereco.searchParams.set("date", valor);
-        endereco.searchParams.set("timezone", TIMEZONE);
-      }
+      const disableBatch = () => {
+        this.sql.exec(
+          "UPDATE controle SET loteRecusadoDia = ?, resultadoProvedor = ?, httpProvedor = ? WHERE id = 1",
+          estado.dia, "lote_indisponivel", providerStatus
+        );
+        return backup("Atualização em lote indisponível. Próxima consulta pela agenda.", agora + MIN_INTERVAL);
+      };
 
       const resposta = await this.request(endereco.toString(), {
         headers: {
@@ -308,6 +347,7 @@ export class GolskyControl {
       }
 
       if (!resposta.ok) {
+        if (batch.length && resposta.status === 400) return disableBatch();
         const retryAt = providerRetry(resposta.status, resposta.headers.get("Retry-After"), saldoAPI, Date.now());
         console.error("GOLSKY CONTROL: HTTP", resposta.status);
         const outcome = resposta.status === 401 || resposta.status === 403 ? "acesso_recusado"
@@ -316,6 +356,7 @@ export class GolskyControl {
       }
 
       const dados = await resposta.json();
+      if (batch.length && (dados.errors?.plan || dados.errors?.ids)) return disableBatch();
       if (
         Object.keys(dados.errors || {}).length > 0 ||
         !Array.isArray(dados.response)
@@ -329,13 +370,24 @@ export class GolskyControl {
         return registerFailure(retryAt, dados.errors?.requests ? "limite_provedor" : "resposta_invalida");
       }
 
+      const atualizado = Date.now();
       let tempoCache = CACHE_SECONDS;
+      let agendaConsultadaEm;
+      let partidaAtualizada;
       let periodo = "hoje";
       let prioridade;
 
       if (tipo === "eventos") {
 
-        tempoCache = EVENTS_CACHE_SECONDS;
+        const game = dados.response.find(item => String(item.fixture?.id) === valor);
+        if (!game || !Array.isArray(game.events)) {
+          return backup("Lances indisponíveis na resposta da partida", agora + 120000);
+        }
+        const utc = new Date(atualizado).toISOString();
+        partidaAtualizada = matchDetails({ ...game, golsky: { verificadoEm: utc, minutoDesde: utc } });
+        dados.response = game.events;
+        dados.results = game.events.length;
+        tempoCache = liveBatch([game], atualizado).length ? 120 : EVENTS_CACHE_SECONDS;
 
       } else {
 
@@ -357,22 +409,34 @@ export class GolskyControl {
           periodo = "futuro";
         } else {
 
-          const plano = planScores(dados.response, Date.now(), Math.max(
+          const result = mergeScoreBatch(games, dados.response, atualizado, batch.length > 0);
+          dados.response = result;
+          dados.results = result.length;
+          const entireBatch = batch.length > 0 && batch.every(id =>
+            result.some(game => game.fixture.id === id && Date.parse(game.golsky?.verificadoEm) === atualizado)
+          );
+          agendaConsultadaEm = batch.length
+            ? (entireBatch ? previous.golsky.agendaConsultadaEm : null)
+            : new Date(atualizado).toISOString();
+          const plano = planScores(result, Date.now(), Math.max(
             estado.consultas + 1, saldoAPI === null || !Number.isFinite(saldoAPI) ? 0 : 100 - saldoAPI
           ) - estado.secundarias);
           tempoCache = plano.seconds;
+          if (entireBatch && plano.mode !== "reserva") {
+            tempoCache = Math.max(MIN_INTERVAL / 1000, Math.min(tempoCache,
+              Math.ceil((lastAgenda + FULL_AGENDA_SECONDS * 1000 - atualizado) / 1000)));
+          }
           prioridade = plano.mode;
         }
       }
 
-      const atualizado = Date.now();
-
+      if (partidaAtualizada) dados.partidaAtualizada = partidaAtualizada;
       dados.golsky = {
         atualizadoEm: new Date(atualizado).toISOString(),
         desatualizado: false,
         cacheSegundos: tempoCache,
         proximaConsultaEm: new Date(atualizado + tempoCache * 1000).toISOString(),
-        ...(prioridade ? { prioridade } : {}),
+        ...(prioridade ? { prioridade, agendaConsultadaEm } : {}),
         timezone: TIMEZONE,
         ...(tipo === "eventos"
           ? { partida: valor }
@@ -631,7 +695,11 @@ async function edgeCache(request, ctx, path, seconds, load) {
   if (hit) return hit;
   const response = await load();
   const upstreamAge = /(?:^|,)\s*max-age=(\d+)/i.exec(response.headers.get("Cache-Control") ?? "");
-  const ttl = upstreamAge ? Math.min(seconds, Number(upstreamAge[1])) : seconds;
+  const refreshAt = Date.parse(response.headers.get("X-Golsky-Refresh-At"));
+  const ttl = Math.min(
+    upstreamAge ? Math.min(seconds, Number(upstreamAge[1])) : seconds,
+    Number.isFinite(refreshAt) ? Math.floor((refreshAt - Date.now()) / 1000) : Infinity
+  );
   if (response.ok && ttl > 0) {
     const copy = new Response(response.clone().body, response);
     copy.headers.set("Cache-Control", "public, max-age=" + ttl);

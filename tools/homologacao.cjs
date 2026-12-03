@@ -58,9 +58,16 @@ async function main() {
       durableObjects: { GOLSKY_CONTROL: { className: "GolskyControl", useSQLite: true } },
       serviceBindings: {
         HOMOLOGACAO_EGRESS: outbound,
-        ASSETS: async (request) => new URL(request.url).pathname === "/"
-          ? new Response(readFileSync(resolve(root, "index.html"), "utf8"), { headers: { "Content-Type": "text/html; charset=utf-8" } })
-          : new Response(null, { status: 404 }),
+        ASSETS: (request) => {
+          const path = new URL(request.url).pathname;
+          if (path === "/") return new Response(readFileSync(resolve(root, "index.html")), {
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+          if (path === "/live-match.js") return new Response(readFileSync(resolve(root, "live-match.js")), {
+            headers: { "Content-Type": "text/javascript; charset=utf-8" },
+          });
+          return new Response(null, { status: 404 });
+        },
       }
     }],
   }));

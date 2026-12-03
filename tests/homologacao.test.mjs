@@ -25,7 +25,7 @@ test("homologação autentica antes de servir HTML e APIs", async () => {
   assert.equal(http.status, 400);
   assert.equal((await staging.fetch(new Request(origin), {})).status, 503);
 
-  for (const path of ["/", "/index.html", "/api/status", "/api/controle", "/api/jogos", "/api/videos", "/escudos/1.png"]) {
+  for (const path of ["/", "/index.html", "/live-match.js", "/api/status", "/api/controle", "/api/jogos", "/api/videos", "/escudos/1.png"]) {
     const response = await staging.fetch(new Request(origin + path), env);
     assert.equal(response.status, 401, path);
     assert.match(response.headers.get("WWW-Authenticate"), /^Basic/);

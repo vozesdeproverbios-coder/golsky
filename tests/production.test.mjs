@@ -40,7 +40,7 @@ test("32 pedidos de placar passam pela migração SQLite e compartilham uma cham
         assert.equal(options.headers["x-apisports-key"], "fake-key");
         calls++;
         await upstream;
-        return Response.json({ response: [{ league: { id: 71 }, fixture: { status: { short: "2H" } } }] },
+        return Response.json({ response: [{ league: { id: 71 }, fixture: { id: 42, status: { short: "2H" } } }] },
           { headers: { "x-ratelimit-requests-remaining": "99" } });
       }
     );
@@ -55,9 +55,9 @@ test("32 pedidos de placar passam pela migração SQLite e compartilham uma cham
     for (const response of await pending) {
       assert.equal(response.status, 200);
       const envelope = await response.json();
-      assert.equal(envelope.golsky.cacheSegundos, 180);
+      assert.ok(envelope.golsky.cacheSegundos >= 120 && envelope.golsky.cacheSegundos <= 300);
       assert.equal(envelope.golsky.prioridade, "brasileirao");
-      assert.equal(Date.parse(envelope.golsky.proximaConsultaEm) - Date.parse(envelope.golsky.atualizadoEm), 180000);
+      assert.equal(Date.parse(envelope.golsky.proximaConsultaEm) - Date.parse(envelope.golsky.atualizadoEm), envelope.golsky.cacheSegundos * 1000);
     }
     assert.equal(control.consultasPendentes.size, 0);
     assert.ok(database.prepare("SELECT ultimaPrimaria FROM controle").get().ultimaPrimaria > 0);
