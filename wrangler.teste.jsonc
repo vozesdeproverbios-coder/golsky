@@ -2,6 +2,7 @@
   "name": "golsky-teste",
   "main": "worker-teste.js",
   "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["fetch_redirect_error"],
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
