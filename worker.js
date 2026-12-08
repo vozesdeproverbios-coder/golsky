@@ -43,6 +43,25 @@ function hojeBrasil(now = Date.now()) {
     obter("day");
 }
 
+// Homologação: converte erros do fornecedor em rótulos fixos, nunca em texto bruto.
+function categoriaErroHomologacao(erros) {
+  const entradas = Object.entries(erros || {});
+  const chaves = new Set(entradas.map(([chave]) => chave.toLowerCase().replace(/[^a-z0-9]/g, "")));
+  const tem = (...nomes) => nomes.some(nome => chaves.has(nome));
+  const mensagem = entradas.map(([, valor]) => typeof valor === "string" ? valor.slice(0, 500) : "").join(" ").toLowerCase();
+  if (!entradas.length) return "formato_invalido";
+  if (/suspend|multi.account|multiple accounts/.test(mensagem) || tem("suspended", "suspension")) return "conta_suspensa";
+  if (tem("ip", "domain", "allowedip", "alloweddomain") || /(?:ip address|domain).*(?:not allowed|blocked|restricted)/.test(mensagem)) return "ip_ou_dominio_recusado";
+  if (tem("requests", "ratelimit", "quota", "limit") || /too many requests|rate.limit|limit of requests|quota exceeded/.test(mensagem)) return "limite_provedor";
+  if (tem("headers", "header") || /header.*(?:not allowed|invalid|missing|unsupported)|(?:invalid|missing|unsupported).*header/.test(mensagem)) return "cabecalho_recusado";
+  if (tem("token", "key", "apikey") || /(?:invalid|missing|expired|incorrect|wrong).*(?:api.key|token)|(?:api.key|token).*(?:invalid|missing|expired|incorrect)/.test(mensagem)) return "chave_recusada";
+  if (tem("plan", "subscription") || /subscription|free plan/.test(mensagem)) return "plano_restrito";
+  if (tem("timezone", "date", "parameters", "parameter", "ids", "id")) return "parametro_recusado";
+  if (tem("access", "authorization", "authentication", "forbidden") || /unauthorized|forbidden|access denied/.test(mensagem)) return "acesso_recusado";
+  if (tem("server", "internal", "maintenance") || /internal server error|maintenance/.test(mensagem)) return "erro_servidor_provedor";
+  return "erro_provedor";
+}
+
 function matchDetails(game) {
   return { fixture: game.fixture, goals: game.goals, golsky: game.golsky };
 }
@@ -381,6 +400,11 @@ export class GolskyControl {
           resposta.status
         );
 
+        if (diagnostico) {
+          const categoria = categoriaErroHomologacao(dados.errors);
+          const retryAt = providerRetry(categoria === "limite_provedor" ? 429 : 503, null, saldoAPI, Date.now());
+          return registerFailure(retryAt, categoria);
+        }
         const retryAt = providerRetry(dados.errors?.requests ? 429 : 503, null, saldoAPI, Date.now());
         const erros = dados.errors || {};
         const categoria = erros.token || erros.key || erros.apikey || erros.api_key
