@@ -287,6 +287,9 @@ export class GolskyControl {
 
     this.ocupado = true;
     let providerStatus = null;
+    let fase = "preparacao";
+    const diagnostico = this.env.GOLSKY_TEST_REAL_DATA === "1";
+    const resultadoInvalido = (categoria) => diagnostico ? categoria : "resposta_invalida";
     const registerFailure = (retryAt, outcome) => {
       this.sql.exec(
         "UPDATE controle SET bloqueio = ?, resultadoProvedor = ?, httpProvedor = ? WHERE id = 1",
@@ -322,6 +325,7 @@ export class GolskyControl {
         return backup("Atualização em lote indisponível. Próxima consulta pela agenda.", agora + MIN_INTERVAL);
       };
 
+      fase = "rede";
       const resposta = await this.request(endereco.toString(), {
         headers: {
           "x-apisports-key":
@@ -332,6 +336,7 @@ export class GolskyControl {
       });
 
       providerStatus = resposta.status;
+      fase = "cabecalhos";
       const saldoHeader = resposta.headers.get(
         "x-ratelimit-requests-remaining"
       );
@@ -363,7 +368,9 @@ export class GolskyControl {
         return registerFailure(retryAt, outcome);
       }
 
+      fase = "json";
       const dados = await resposta.json();
+      fase = "validacao";
       if (batch.length && (dados.errors?.plan || dados.errors?.ids)) return disableBatch();
       if (
         Object.keys(dados.errors || {}).length > 0 ||
@@ -375,9 +382,16 @@ export class GolskyControl {
         );
 
         const retryAt = providerRetry(dados.errors?.requests ? 429 : 503, null, saldoAPI, Date.now());
-        return registerFailure(retryAt, dados.errors?.requests ? "limite_provedor" : "resposta_invalida");
+        const erros = dados.errors || {};
+        const categoria = erros.token || erros.key || erros.apikey || erros.api_key
+          ? "chave_recusada"
+          : erros.plan ? "plano_restrito"
+          : erros.timezone || erros.date || erros.parameters ? "parametro_recusado"
+          : Object.keys(erros).length ? "erro_provedor" : "formato_invalido";
+        return registerFailure(retryAt, erros.requests ? "limite_provedor" : resultadoInvalido(categoria));
       }
 
+      fase = "processamento";
       const atualizado = Date.now();
       let tempoCache = CACHE_SECONDS;
       let agendaConsultadaEm;
@@ -451,6 +465,7 @@ export class GolskyControl {
           : { data: valor, periodo })
       };
 
+      fase = "cache";
       this.sql.exec(`
         INSERT INTO resultados
         (chave, dados, atualizado, validade)
@@ -482,7 +497,13 @@ export class GolskyControl {
       console.error("GOLSKY: falha na consulta de futebol");
 
       const retryAt = Date.now() + RETRY_SECONDS * 1000;
-      return registerFailure(retryAt, providerStatus === null ? "falha_rede" : "resposta_invalida");
+      return registerFailure(retryAt, providerStatus === null ? "falha_rede" : resultadoInvalido({
+        cabecalhos: "falha_cabecalhos",
+        json: "json_invalido",
+        validacao: "formato_invalido",
+        processamento: "falha_processamento",
+        cache: "falha_cache",
+      }[fase] || "resposta_invalida"));
 
     } finally {
       this.ocupado = false;
