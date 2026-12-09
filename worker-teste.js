@@ -44,7 +44,7 @@ export class GolskyTestControl extends Control {
         const next = new Date(now);
         next.setUTCHours(24, 0, 0, 0);
         const retryAfter = provider === football ? Math.ceil((next - now) / 1000) : 3600;
-        return new Response(null, { status: 429, headers: { "Retry-After": String(retryAfter) } });
+        return new Response(null, { status: 429, headers: { "Retry-After": String(retryAfter), "X-Golsky-Test-Quota": "exhausted" } });
       };
       if (limit === 0) return overLimit();
       const reserved = sql.exec(`
@@ -57,6 +57,21 @@ export class GolskyTestControl extends Control {
       if (!reserved.length) return overLimit();
       return upstream(url, { ...options, redirect: "error" });
     });
+  }
+
+  async fetch(request) {
+    const response = await super.fetch(request);
+    if (new URL(request.url).pathname !== "/status" || !response.ok) return response;
+    const now = Date.now();
+    const day = new Date(now).toISOString().slice(0, 10);
+    const used = this.sql.exec("SELECT consultas FROM cota_homologacao WHERE provedor = ? AND dia = ?", football.name, day).toArray()[0]?.consultas ?? 0;
+    const real = this.env.GOLSKY_TEST_REAL_DATA === "1";
+    const limit = real ? footballLimit(this.env) : 0;
+    const next = new Date(now);
+    next.setUTCHours(24, 0, 0, 0);
+    return Response.json({ ...await response.json(), cotaHomologacao: {
+      futebol: { limite: limit, usadas: used, restantes: Math.max(0, limit - used), reiniciaEm: next.toISOString() },
+    } }, response);
   }
 }
 
