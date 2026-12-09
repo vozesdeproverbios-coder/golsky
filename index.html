@@ -490,6 +490,10 @@ return ["⚠ Último registro"+(minute!=null?" • "+minute+" min":""),"warning"
 switch(short){
 
 case "NS":
+// A kickoff in the past is not confirmation of play or a final result.
+if(Date.now()-Date.parse(g.fixture.date)>=15*60000){
+return ["⚠ HORÁRIO PASSADO • STATUS A CONFIRMAR","warning"];
+}
 return ["🕒 AGENDADO","scheduled"];
 
 case "TBD":
