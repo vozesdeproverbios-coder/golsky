@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { canSpendPrimary, planScores, providerRetry } from "../score-policy.js";
 import { clubChannelIds, clubs, findClubs } from "../brasileirao.js";
 import { rankVideos } from "../tv.js";
@@ -58,4 +60,17 @@ test("bloqueio de provedor e saldo esgotado limitam novas consultas", () => {
   assert.equal(providerRetry(403, null, null, now), now + 60 * minute);
   assert.equal(providerRetry(429, "1200", 1, now), now + 20 * minute);
   assert.equal(providerRetry(429, "7200", 0, now), now + 6 * 60 * minute);
+});
+
+
+test("partida com horário passado não exibe agendamento normal nem inventa resultado", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const source = html.slice(html.indexOf("function matchStatus(g)"), html.indexOf("function matchDate(g)"));
+  const context = vm.createContext({ Date: class extends Date { static now() { return now; } }, liveCodes: ["1H", "HT", "2H", "ET", "LIVE"] });
+  vm.runInContext(source, context);
+  for (const offset of [-15, -120, -300]) {
+    assert.equal(context.matchStatus(fixture("NS", 71, offset))[0], "⚠ HORÁRIO PASSADO • STATUS A CONFIRMAR");
+  }
+  assert.equal(context.matchStatus(fixture("NS", 71, 60))[0], "🕒 AGENDADO");
+  assert.equal(context.matchStatus(fixture("FT", 71, -300))[0], "✓ ENCERRADO");
 });
