@@ -1310,6 +1310,12 @@ if(
 Object.keys(data.errors||{}).length||
 !Array.isArray(data.response)
 ){
+if (data.golsky?.proximaConsultaEm) {
+const failure={...data,erro:true};
+const retryAt=Date.parse(data.golsky.proximaConsultaEm);
+memory.set(id,{time:Date.now(),ttl:Math.max(4000,(Number.isFinite(retryAt)?retryAt:Date.now()+120000)-Date.now()),data:failure});
+return failure;
+}
 throw new Error("Eventos indisponíveis");
 }
 
@@ -1378,8 +1384,15 @@ listBox.replaceChildren();
 
 if(data.erro){
 
-listBox.textContent=
-"Lances temporariamente indisponíveis. Tente novamente em dois minutos.";
+const retryAt=Date.parse(data.golsky?.proximaConsultaEm);
+const retryLabel=Number.isFinite(retryAt)&&retryAt>Date.now()
+?new Date(retryAt).toLocaleString("pt-BR",{timeZone:TIMEZONE,dateStyle:"short",timeStyle:"short"})
+:null;
+const reason=data.golsky?.provedor?.resultado;
+listBox.textContent=(reason==="limite_homologacao"
+?"Limite diário do ambiente de teste atingido."
+:"Lances temporariamente indisponíveis.")+
+(retryLabel?" Próxima tentativa prevista: "+retryLabel+" (Brasília).":" Tente novamente em dois minutos.");
 
 return;
 
