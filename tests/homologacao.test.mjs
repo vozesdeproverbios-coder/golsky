@@ -127,3 +127,41 @@ test("homologação informa e aplica a cota escolhida dentro do limite gratuito"
   assert.equal((await controller.request(football)).status, 204);
   assert.equal(spent, 66);
 });
+
+
+test("diagnóstico separa a cota de teste do contador geral e não consulta o provedor após esgotar", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const ctx = { storage: { sql: { exec(query, ...args) {
+    const statement = db.prepare(query);
+    if (statement.columns().length) return { toArray: () => statement.all(...args) };
+    statement.run(...args);
+  } } } };
+  const env = { GOLSKY_TEST_REAL_DATA: "1", API_FOOTBALL_KEY: "fake" };
+  let calls = 0;
+  const upstream = () => { calls++; return new Response(null, { status: 204 }); };
+  const controller = new GolskyTestControl(ctx, env, upstream);
+  for (let i = 0; i < 5; i++) await controller.request("https://v3.football.api-sports.io/fixtures");
+  const statusRequest = () => new Request("https://golsky.internal/status");
+  const first = await (await controller.fetch(statusRequest())).json();
+  assert.equal(first.consultasRealizadas, 0);
+  assert.equal(first.cotaHomologacao.futebol.usadas, 5);
+  assert.equal(first.cotaHomologacao.futebol.restantes, 0);
+  const failure = await controller.fetch(new Request("https://golsky.internal/consultar", {
+    method: "POST", body: JSON.stringify({ tipo: "eventos", valor: "42" }),
+  }));
+  assert.equal(failure.status, 503);
+  assert.equal((await failure.json()).golsky.provedor.resultado, "limite_homologacao");
+  const final = await (await controller.fetch(statusRequest())).json();
+  assert.equal(final.provedor.resultado, "limite_homologacao");
+  assert.equal(final.bloqueado, true);
+  assert.equal(final.provedor.http, 429);
+  assert.equal(calls, 5);
+  const raised = new GolskyTestControl(ctx, { ...env, GOLSKY_TEST_FOOTBALL_DAILY_LIMIT: "8" }, upstream);
+  const info = await (await raised.fetch(statusRequest())).json();
+  assert.equal(info.cotaHomologacao.futebol.limite, 8);
+  assert.equal(info.cotaHomologacao.futebol.usadas, 5);
+  assert.equal(info.cotaHomologacao.futebol.restantes, 3);
+  assert.equal(info.bloqueado, true);
+  assert.equal(calls, 5);
+});
