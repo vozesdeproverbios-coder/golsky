@@ -983,6 +983,21 @@ loadGames();
 </style>
 
 <script>
+// Preserve names alongside legacy favorite IDs, independently of the selected fixture date.
+const golskyFavoriteTeamNames = new Map();
+try {
+  const saved = JSON.parse(localStorage.getItem("golsky_favoritos_nomes") || "{}");
+  for (const [id, name] of Object.entries(saved || {})) {
+    if (typeof name === "string" && name.trim()) golskyFavoriteTeamNames.set(id, name);
+  }
+} catch(e) {}
+function rememberFavoriteTeam(data) {
+  if (!data || data.id == null || typeof data.name !== "string" || !data.name.trim()) return;
+  const id = String(data.id);
+  if (golskyFavoriteTeamNames.get(id) === data.name) return;
+  golskyFavoriteTeamNames.set(id, data.name);
+  try { localStorage.setItem("golsky_favoritos_nomes", JSON.stringify(Object.fromEntries(golskyFavoriteTeamNames))); } catch(e) {}
+}
 (function(){
 
 const storageKey="golsky_favoritos";
@@ -1065,6 +1080,7 @@ team=function(data){
   }
 
   updateStar();
+  if (favoritos.has(id)) rememberFavoriteTeam(data);
 
   star.addEventListener("click",()=>{
 
@@ -1072,6 +1088,7 @@ team=function(data){
       favoritos.delete(id);
     }else{
       favoritos.add(id);
+      rememberFavoriteTeam(data);
     }
 
     try{
@@ -3001,7 +3018,7 @@ const knownTeams={
   "529":["Barcelona","FC Barcelona","Barça"],
   "541":["Real Madrid"],
   "127":["Flamengo"],
-  "121":["Palmeiras"],
+  "121":["Palmeiras","SE Palmeiras","Sociedade Esportiva Palmeiras"],
   "131":["Corinthians"],
   "126":["São Paulo","Sao Paulo"],
   "133":["Santos"],
@@ -3022,42 +3039,38 @@ function clean(text){
 }
 
 function favoriteNames(){
-
   let ids=[];
-
-  try{
-    ids=JSON.parse(
-      localStorage.getItem("golsky_favoritos")||"[]"
-    ).map(String);
+  try {
+    const saved=JSON.parse(localStorage.getItem("golsky_favoritos")||"[]");
+    if(Array.isArray(saved)) ids=saved.map(String);
   }catch(e){}
-
   const names=new Set();
-
-  ids.forEach(id=>{
-    (knownTeams[id]||[]).forEach(name=>{
-      names.add(clean(name));
-    });
-  });
-
+  const selected=new Set(ids);
   if(typeof allGames!=="undefined"){
-
-    allGames.forEach(game=>{
-
-      [game.teams.home,game.teams.away]
-      .forEach(team=>{
-
-        if(ids.includes(String(team.id))){
-          names.add(clean(team.name));
-        }
-
-      });
-
-    });
-
+    for(const game of allGames){
+      for(const team of [game.teams?.home,game.teams?.away]){
+        if(team && selected.has(String(team.id))) rememberFavoriteTeam(team);
+      }
+    }
   }
-
+  for(const id of ids){
+    const savedName=golskyFavoriteTeamNames.get(id);
+    if(savedName) names.add(clean(savedName));
+    const aliases=knownTeams[id]||[];
+    if(!savedName) aliases.forEach(name=>names.add(clean(name)));
+    else for(const group of Object.values(knownTeams)){
+      if(group.some(alias=>clean(alias)===clean(savedName))) group.forEach(name=>names.add(clean(name)));
+    }
+  }
   return [...names].filter(Boolean);
+}
 
+function favoriteVideoMatches(card,names){
+  const clubs=(card.dataset.clubes||"").split("|").map(clean).filter(Boolean);
+  const fields=[card.querySelector("strong")?.textContent,card.dataset.canal,card.querySelector("p")?.textContent].map(clean);
+  return names.some(name=>clubs.includes(name)||fields.some(field=>
+    (" "+field+" ").includes(" "+name+" ")
+  ));
 }
 
 function update(){
@@ -3093,17 +3106,8 @@ function update(){
   lista.querySelectorAll(".golsky-video-card")
   .forEach(card=>{
 
-    const title=clean(
-      [card.querySelector("strong")?.textContent, card.dataset.canal].join(" ")
-    );
-
-    const match=mode==="all"||
-      names.some(name=>
-        (" "+title+" ").includes(" "+name+" ")
-      );
-
-    const clubeMatch=!clube||
-      (card.dataset.campeonato==="a"&&card.dataset.clubes?.split("|").includes(clube));
+    const match=mode==="all"||favoriteVideoMatches(card,names);
+    const clubeMatch=!clube||card.dataset.clubes?.split("|").includes(clube);
     card.hidden=!match||!clubeMatch;
 
     if(!card.hidden)total++;
@@ -3114,7 +3118,7 @@ function update(){
 
     info.textContent=total
     ?total+" vídeos relacionados aos seus favoritos."
-    :"Nenhum vídeo dos seus favoritos encontrado no catálogo atual.";
+    :names.length?"Nenhum vídeo dos seus favoritos encontrado no catálogo atual.":"Nenhum time favorito identificado neste navegador. Marque a estrela do seu time nos jogos abaixo.";
 
   }else{
 
@@ -3135,6 +3139,7 @@ central.querySelectorAll(".gtv-btn")
   btn.onclick=()=>{
 
     mode=btn.dataset.mode;
+    if(mode==="favorites") document.getElementById("gtv-clube").value="";
 
     player.dispatchEvent(new Event("golsky:close-player"));
 
@@ -3859,3 +3864,4 @@ organizar();
 <!-- FIM GOLSKY TV 13.0 -->
 </body>
 </html>
+
