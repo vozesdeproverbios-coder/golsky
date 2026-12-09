@@ -288,3 +288,19 @@ test("verifica clipes da Champions com até 14 dias e reserva espaço no catálo
   delete sample.contentDetails.regionRestriction;
   assert.equal(selectVideo(sample, new Set([source]), now + 5 * 24 * hour), null);
 });
+
+test("gol da vitória do Napoli na Champions não pertence ao futebol brasileiro", () => {
+  const sample = video();
+  sample.snippet.title = "DE BRUYNE FAZ GOL DA VITÓRIA DO NAPOLI NA CHAMPIONS | NAPOLI 2X1 CLUB BRUGGE";
+  sample.snippet.channelTitle = "TNT Sports Brasil";
+  const selected = selectVideo(sample, new Set([channel]), now);
+  assert.equal(selected.campeonato, "champions");
+  assert.deepEqual(selected.clubes, []);
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const classifier = html.slice(html.indexOf("const ligas = [", html.indexOf("gtv-liga-grid")), html.indexOf("const ordem = [", html.indexOf("gtv-liga-grid")));
+  const classify = vm.runInNewContext(classifier + "\nclassificar");
+  const makeCard = (title, clubs = "") => ({ dataset: { clubes: clubs }, querySelector(selector) { return { textContent: selector === "strong" ? title : "TNT Sports Brasil" }; } });
+  assert.equal(classify(makeCard(sample.snippet.title))[0], "champions");
+  assert.equal(classify(makeCard("GOL DA VITÓRIA DO NAPOLI"))[0], "outros");
+  assert.equal(classify(makeCard("Melhores momentos do Vitória", "Vitória"))[0], "brasil-outros");
+});
