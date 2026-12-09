@@ -386,7 +386,9 @@ export class GolskyControl {
         if (batch.length && resposta.status === 400) return disableBatch();
         const retryAt = providerRetry(resposta.status, resposta.headers.get("Retry-After"), saldoAPI, Date.now());
         console.error("GOLSKY CONTROL: HTTP", resposta.status);
-        const outcome = resposta.status === 401 || resposta.status === 403 ? "acesso_recusado"
+        const outcome = diagnostico && resposta.status === 429 && resposta.headers.get("X-Golsky-Test-Quota") === "exhausted"
+          ? "limite_homologacao"
+          : resposta.status === 401 || resposta.status === 403 ? "acesso_recusado"
           : resposta.status === 429 ? "limite_provedor" : "erro_http";
         return registerFailure(retryAt, outcome);
       }
