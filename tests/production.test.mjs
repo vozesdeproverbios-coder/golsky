@@ -150,3 +150,29 @@ test("bloqueio HTML do provedor não causa uma segunda consulta nem vaza o corpo
     database.close();
   }
 });
+
+
+test("homologação distingue limite por minuto de cota diária sem expor texto externo", async t => {
+  for (const [message, expected] of [
+    ["Too many requests. You have exceeded the limit of requests per minute of your subscription.", "limite_minuto_provedor"],
+    ["You have reached your daily request limit.", "limite_diario_provedor"],
+  ]) {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const sql = { exec(query, ...values) {
+        const statement = db.prepare(query);
+        if (statement.columns().length) return { toArray: () => statement.all(...values) };
+        statement.run(...values);
+      }};
+      const control = new GolskyControl({ storage: { sql } }, { API_FOOTBALL_KEY: "fake-key", GOLSKY_TEST_REAL_DATA: "1" },
+        async () => Response.json({ errors: { requests: message }, response: [] }, { headers: { "x-ratelimit-requests-remaining": "98" } }));
+      const date = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Sao_Paulo"}).format(new Date());
+      await control.fetch(new Request("https://golsky.internal/consultar", { method: "POST", body: JSON.stringify({tipo:"jogos", valor:date}) }));
+      const status = await (await control.fetch(new Request("https://golsky.internal/status"))).json();
+      assert.equal(status.provedor.resultado, expected);
+      assert.equal(status.provedor.http, 200);
+      assert.equal(status.bloqueado, true);
+      assert.equal(JSON.stringify(status).includes(message), false);
+    } finally { db.close(); }
+  }
+});
