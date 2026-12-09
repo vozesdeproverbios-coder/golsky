@@ -304,3 +304,27 @@ test("gol da vitória do Napoli na Champions não pertence ao futebol brasileiro
   assert.equal(classify(makeCard("GOL DA VITÓRIA DO NAPOLI"))[0], "outros");
   assert.equal(classify(makeCard("Melhores momentos do Vitória", "Vitória"))[0], "brasil-outros");
 });
+
+
+
+test("favoritos da TV preservam o nome do time sem jogos carregados e aceitam outras competições", () => {
+  const html=readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const storage=new Map([["golsky_favoritos", JSON.stringify([98765])]]);
+  const context=vm.createContext({localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},allGames:[{teams:{home:{id:98765,name:"SE Palmeiras"},away:{id:999,name:"Toluca"}}}]});
+  const persistence=html.slice(html.indexOf("const golskyFavoriteTeamNames"),html.indexOf("(function(){",html.indexOf("const golskyFavoriteTeamNames")));
+  const matcher=html.slice(html.indexOf("const knownTeams="),html.indexOf("function update(){",html.indexOf("function favoriteNames(){")));
+  vm.runInContext(persistence+"\n"+matcher,context);
+  assert.ok(vm.runInContext("favoriteNames().includes('palmeiras')",context));
+  context.allGames=[];
+  assert.ok(vm.runInContext("favoriteNames().includes('palmeiras')",context));
+  assert.equal(JSON.parse(storage.get("golsky_favoritos_nomes"))[98765],"SE Palmeiras");
+  const card={dataset:{clubes:"Palmeiras",campeonato:"mundial"},querySelector:selector=>({textContent:selector==="strong"?"MELHORES MOMENTOS: PALMEIRAS 2 X 1 TOLUCA":"CazéTV"})};
+  context.card=card;
+  assert.ok(vm.runInContext("favoriteVideoMatches(card,favoriteNames())",context));
+  card.querySelector=()=>({textContent:"Gols da rodada"});
+  assert.ok(vm.runInContext("favoriteVideoMatches(card,favoriteNames())",context));
+  storage.set("golsky_favoritos","[]");
+  assert.equal(vm.runInContext("favoriteVideoMatches(card,favoriteNames())",context),false);
+  storage.set("golsky_favoritos","[121]");
+  assert.ok(vm.runInContext("favoriteVideoMatches(card,favoriteNames())",context));
+});
