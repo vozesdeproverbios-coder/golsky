@@ -3549,7 +3549,7 @@ const ligas = [
  /\b(sul americana|sudamericana)\b/],
 
 ["champions","🇪🇺 Champions League",false,
- /\b(champions league|ucl|liga dos campeoes)\b/],
+ /\b(champions league|champions|ucl|liga dos campeoes)\b/],
 
 ["europa","🇪🇺 Europa League",false,
  /\beuropa league\b/],
@@ -3575,7 +3575,7 @@ const ligas = [
 ];
 
 const clubesBrasil =
-/\b(flamengo|palmeiras|corinthians|santos|mirassol|coritiba|cruzeiro|vasco|botafogo|fluminense|sao paulo|gremio|internacional|bahia|fortaleza|ceara|vitoria|chapecoense|bragantino|sport recife|atletico mineiro|atletico mg|athletico paranaense|remo|paysandu|goias|ponte preta|guarani|juventude|cuiaba|novorizontino|avai|criciuma|operario|america mg|vila nova|atletico go)\b/;
+/\b(flamengo|palmeiras|corinthians|santos|mirassol|coritiba|cruzeiro|vasco|botafogo|fluminense|sao paulo|gremio|internacional|bahia|fortaleza|ceara|chapecoense|bragantino|sport recife|atletico mineiro|atletico mg|athletico paranaense|remo|paysandu|goias|ponte preta|guarani|juventude|cuiaba|novorizontino|avai|criciuma|operario|america mg|vila nova|atletico go)\b/;
 
 function limpar(texto){
 
@@ -3603,7 +3603,8 @@ card.querySelector("p")?.textContent
 
 const brasileiro =
 clubesBrasil.test(titulo) ||
-clubesBrasil.test(canal);
+clubesBrasil.test(canal) ||
+card.dataset.clubes?.split("|").includes("Vitória");
 
 const texto = titulo+" "+canal;
 
