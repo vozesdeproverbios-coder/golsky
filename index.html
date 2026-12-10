@@ -156,6 +156,40 @@ summary{font-size:14px}
 header{padding:12px}
 }
 </style>
+<style>
+.match-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.match-dates input, .match-dates button {
+  min-height: 44px;
+  max-width: 100%;
+}
+.match-dates input {
+  padding: 0 8px;
+  border: 1px solid #6684a2;
+  border-radius: 8px;
+  background: #17263e;
+  color: #fff;
+  color-scheme: dark;
+}
+.match-dates button {
+  background: #1c304c;
+  color: #dbe8f7;
+  border: 1px solid #6684a2;
+}
+.match-dates button[aria-pressed="true"] {
+  background: #39e58c;
+  color: #081b12;
+  border-color: #39e58c;
+}
+.match-dates input[data-selected] {
+  border-color: #39e58c;
+}
+</style>
 </head>
 
 <body>
@@ -169,14 +203,22 @@ header{padding:12px}
 
 <main class="wrap">
 
-<h1>Jogos de hoje</h1>
+<h1 id="match-heading">Jogos de hoje</h1>
 <p>Acompanhe partidas, horários e placares.</p>
 
 <div id="today" class="date"></div>
 
+<div class="match-dates" role="group" aria-label="Data dos jogos">
+<button type="button" data-match-day="-1" aria-pressed="false">Ontem</button>
+<button type="button" data-match-day="0" aria-pressed="true">Hoje</button>
+<button type="button" data-match-day="1" aria-pressed="false">Amanhã</button>
+<label for="match-date">Calendário</label>
+<input id="match-date" type="date" aria-label="Selecionar data dos jogos">
+</div>
+
 <button id="refresh">Atualizar partidas</button>
 
-<div id="status">Consultando partidas...</div>
+<div id="status" role="status">Consultando partidas...</div>
 
 <input
 id="search"
@@ -213,6 +255,13 @@ const search=document.getElementById("search");
 const filtered=document.getElementById("filtered");
 
 const TIMEZONE="America/Sao_Paulo";
+const dateInput=document.getElementById("match-date");
+const dateButtons=[...document.querySelectorAll("[data-match-day]")];
+const matchHeading=document.getElementById("match-heading");
+const brasilDate=new Intl.DateTimeFormat("en-CA",{timeZone:TIMEZONE});
+let chosenDate=null;
+let visibleDate;
+let scoreRequest=null;
 
 let timer=null;
 let loading=false;
@@ -335,15 +384,48 @@ const number=Number(id)||0;
 return palette[Math.abs(number)%palette.length];
 }
 
-function updateDate(){
-today.textContent="📅 "+new Date().toLocaleDateString("pt-BR",{
-timeZone:TIMEZONE,
-weekday:"long",
-day:"2-digit",
-month:"long",
-year:"numeric"
-});
+function addDays(date,days){
+  const display=new Date(date+"T12:00:00Z");
+  display.setUTCDate(display.getUTCDate()+days);
+  return display.toISOString().slice(0,10);
 }
+
+function updateDate(){
+  const now=brasilDate.format(new Date());
+  const date=chosenDate??now;
+  dateInput.value=date;
+  dateInput.min=addDays(now,-365);
+  dateInput.max=addDays(now,90);
+  let preset=null;
+  for(const button of dateButtons){
+    const active=addDays(now,Number(button.dataset.matchDay))===date;
+    button.setAttribute("aria-pressed",String(active));
+    if(active)preset=button.textContent;
+  }
+  dateInput.toggleAttribute("data-selected",preset===null);
+  matchHeading.textContent=preset?"Jogos de "+preset.toLocaleLowerCase("pt-BR"):"Jogos da data selecionada";
+  today.textContent="📅 "+new Date(date+"T12:00:00Z").toLocaleDateString("pt-BR",{
+    timeZone:TIMEZONE,weekday:"long",day:"2-digit",month:"long",year:"numeric"
+  });
+  return date;
+}
+
+function chooseDate(date){
+  const next=date===brasilDate.format(new Date())?null:date;
+  if(chosenDate===next)return;
+  chosenDate=next;
+  scoreRequest?.abort();
+  scoreRequest=null;
+  loading=false;
+  loadGames();
+}
+
+dateButtons.forEach(button=>button.addEventListener("click",()=>{
+  chooseDate(addDays(brasilDate.format(new Date()),Number(button.dataset.matchDay)));
+}));
+dateInput.addEventListener("change",()=>{
+  if(dateInput.value&&dateInput.validity.valid)chooseDate(dateInput.value);
+});
 
 function element(tag,cls,text){
 const el=document.createElement(tag);
@@ -398,10 +480,20 @@ function matchStatus(g){
 
 const short=g.fixture.status.short;
 const minute=g.fixture.status.elapsed;
+const verified=Date.parse(g.golsky?.verificadoEm);
+const unchanged=Number.isInteger(minute)&&Date.now()-Date.parse(g.golsky?.minutoDesde)>=240000 &&
+  ["1H","2H","ET","LIVE"].includes(short);
+if(liveCodes.includes(short)&&(Date.now()-verified>=360000||g.golsky?.desatualizado)){
+return ["⚠ Último registro"+(minute!=null?" • "+minute+" min":""),"warning"];
+}
 
 switch(short){
 
 case "NS":
+// A kickoff in the past is not confirmation of play or a final result.
+if(Date.now()-Date.parse(g.fixture.date)>=15*60000){
+return ["⚠ HORÁRIO PASSADO • STATUS A CONFIRMAR","warning"];
+}
 return ["🕒 AGENDADO","scheduled"];
 
 case "TBD":
@@ -412,8 +504,9 @@ case "2H":
 case "ET":
 case "LIVE":
 return [
-"● AO VIVO"+(minute!=null?" • "+minute+" min":""),
-"live"
+(unchanged?"⚠ Minuto sem atualização":"● AO VIVO")+
+(minute!=null?" • "+minute+(g.fixture.status.extra?"+"+g.fixture.status.extra:"")+" min":""),
+unchanged?"warning":"live"
 ];
 
 case "HT":
@@ -634,22 +727,36 @@ games.replaceChildren(fragment);
 
 }
 
-function countdown(){
+function countdown(refreshAt){
 
 clearInterval(timer);
 
-let seconds=60;
+if(chosenDate!==null){
+button.disabled=false;
+button.textContent="Atualizar partidas";
+return;
+}
+
+const hasLiveGames=allGames.some(game=>liveCodes.includes(game.fixture.status.short));
+const wait=Number.isFinite(refreshAt)
+?Math.max(4,Math.ceil((refreshAt-Date.now())/1000))+Math.floor(Math.random()*3)
+:(hasLiveGames?60:300);
+const deadline=Date.now()+wait*1000;
 
 button.disabled=false;
-button.textContent="Atualizar • "+seconds+"s";
+const timerLabel=seconds=>seconds>=120
+  ?"Atualizar • "+Math.ceil(seconds/60)+" min"
+  :"Atualizar • "+seconds+"s";
+button.textContent=timerLabel(wait);
 
 timer=setInterval(()=>{
 
-seconds--;
+if(document.hidden)return;
+const seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));
 
-button.textContent="Atualizar • "+seconds+"s";
+button.textContent=timerLabel(seconds);
 
-if(seconds<=0){
+if(seconds<=0&&!document.hidden){
 clearInterval(timer);
 loadGames();
 }
@@ -658,42 +765,134 @@ loadGames();
 
 }
 
+async function readGolskyJson(url, options = {}, signal) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.addEventListener("abort", cancel, { once:true });
+  const deadline = setTimeout(cancel, 20000);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    if (!response.headers.get("Content-Type")?.includes("application/json")) {
+      const auth = response.status === 401 || response.status === 403;
+      throw new Error(auth
+        ? "Abra a prévia pela sua sessão do Codex para acessar os dados."
+        : "A rota de dados não retornou JSON. Verifique o endereço da prévia.", { cause: "api" });
+    }
+    return { response, data: await response.json() };
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+function footballFailure(data) {
+  const provider = data.golsky?.provedor;
+  if (provider?.resultado === "acesso_recusado" && provider.http === 403) {
+    return "A API-Football recusou a consulta (HTTP 403).";
+  }
+  return data.erro || data.golsky?.aviso;
+}
+
+let lastScoreSnapshot = -Infinity;
+let scoreSnapshotStale = false;
+let scoreIsSimulated = false;
+let scoreSnapshotAt = NaN;
+const detailUpdates = new Map();
+
+function mergeDetail(data) {
+  const detail = data.partidaAtualizada;
+  const at = Date.parse(detail?.golsky?.verificadoEm);
+  if (data.golsky?.desatualizado || !Number.isFinite(at) || !detail?.fixture?.id) return;
+  const id = detail.fixture.id;
+  const base = allGames.find(game => game.fixture.id === id);
+  if (!base || at <= (Date.parse(base.golsky?.verificadoEm) || scoreSnapshotAt)) return;
+  const oldStatus = base.fixture.status;
+  const newStatus = detail.fixture.status;
+  if (oldStatus.short === newStatus.short && ["1H","2H","ET"].includes(newStatus.short) &&
+      Number.isInteger(oldStatus.elapsed) && Number.isInteger(newStatus.elapsed) && newStatus.elapsed < oldStatus.elapsed) return;
+  const sameMinute = oldStatus.short === newStatus.short && oldStatus.elapsed === newStatus.elapsed &&
+    oldStatus.extra === newStatus.extra;
+  detailUpdates.set(id, {
+    ...detail,
+    golsky: {
+      ...detail.golsky,
+      minutoDesde: sameMinute ? base.golsky?.minutoDesde ?? detail.golsky.minutoDesde : detail.golsky.minutoDesde,
+    },
+    events: data.response,
+  });
+  allGames = allGames.map(game => game.fixture.id === id ? { ...game, ...detailUpdates.get(id) } : game);
+  applyFilters();
+}
+
 async function loadGames(){
 
 if(loading)return;
+let refreshAt;
 
 loading=true;
 
 clearInterval(timer);
 
-updateDate();
+const date=updateDate();
+const request=new AbortController();
+scoreRequest=request;
+if(date!==visibleDate){
+visibleDate=date;
+lastScoreSnapshot=-Infinity;
+scoreSnapshotStale=false;
+scoreIsSimulated=false;
+hasData=false;
+allGames=[];
+detailUpdates.clear();
+games.replaceChildren();
+filtered.replaceChildren();
+statusBox.textContent="Consultando partidas...";
+}
 
 button.disabled=true;
 button.textContent="Consultando...";
 
 try{
 
-const res=await fetch("/api/jogos",{
-cache:"no-store"
-});
-
-const data=await res.json();
+const path=chosenDate===null?"/api/jogos":"/api/jogos?data="+encodeURIComponent(date);
+const { response: res, data } = await readGolskyJson(path, { cache:"no-store" },request.signal);
+if(scoreRequest!==request)return;
+refreshAt=Date.parse(data.golsky?.proximaConsultaEm);
 
 if(!res.ok||Object.keys(data.errors||{}).length){
-throw new Error("Consulta indisponível");
+throw new Error(footballFailure(data)||"Consulta indisponível.", {cause:"api"});
 }
 
 if(!Array.isArray(data.response)){
 throw new Error("Resposta inválida");
 }
 
-allGames=data.response;
+const timestamp=Date.parse(data.golsky?.atualizadoEm);
+if(Number.isFinite(timestamp)&&timestamp<lastScoreSnapshot){
+refreshAt=Date.now()+10000;
+return;
+}
+if(Number.isFinite(timestamp))lastScoreSnapshot=timestamp;
+scoreSnapshotStale=Boolean(data.golsky?.desatualizado);
+scoreIsSimulated=data.golsky?.simulado===true;
+scoreSnapshotAt=timestamp;
+allGames=data.response.map(game=>{
+const detail=detailUpdates.get(game.fixture.id);
+if(detail&&Date.parse(detail.golsky.verificadoEm)>(Date.parse(game.golsky?.verificadoEm)||timestamp)){
+return {...game,...detail};
+}
+detailUpdates.delete(game.fixture.id);
+return scoreSnapshotStale ? { ...game, golsky: { ...game.golsky, desatualizado: true } } : game;
+});
+for(const id of detailUpdates.keys()){
+if(!allGames.some(game=>game.fixture.id===id))detailUpdates.delete(id);
+}
 hasData=true;
 
 applyFilters();
 
 const liveCount=allGames.filter(g=>
-liveCodes.includes(g.fixture.status.short)
+liveCodes.includes(g.fixture.status.short)&&Date.now()-Date.parse(g.golsky?.verificadoEm||data.golsky?.atualizadoEm)<360000
 ).length;
 
 const updated=data.golsky?.atualizadoEm
@@ -703,25 +902,42 @@ timeZone:TIMEZONE
 :null;
 
 statusBox.textContent=allGames.length
-?allGames.length+" partidas hoje • "+
-liveCount+" ao vivo"+
+?allGames.length+" partidas"+(chosenDate===null?" • "+liveCount+" ao vivo":"")+
 (updated?" • Atualizado às "+updated:"")
-:"Nenhuma partida disponível para hoje.";
+:"Nenhuma partida disponível para a data.";
 
 if(data.golsky?.desatualizado){
-statusBox.textContent+=" • ⚠ Dados desatualizados";
+statusBox.textContent=allGames.length+" partidas no último registro"+
+(updated?" • Salvo às "+updated:"")+" • ⚠ Dados desatualizados"+
+(footballFailure(data)?" • "+footballFailure(data):"");
+}else if(updated){
+statusBox.textContent=statusBox.textContent.replace("Atualizado às", "Consultado às");
 }
+if(chosenDate===null&&Number.isFinite(refreshAt)){
+statusBox.textContent+=" • Próxima consulta às "+new Date(refreshAt).toLocaleTimeString("pt-BR",{timeZone:TIMEZONE});
+}
+if(scoreIsSimulated)statusBox.textContent+=" • Dados simulados";
 
 }catch(error){
+if(scoreRequest!==request)return;
 
 statusBox.textContent=hasData
 ?"Não foi possível atualizar. Exibindo dados anteriores."
-:"Não foi possível consultar as partidas. Tentaremos novamente.";
+:"Partidas indisponíveis para a data selecionada.";
+if(error.cause==="api")statusBox.textContent+=" • "+error.message;
+if(scoreIsSimulated)statusBox.textContent+=" • Dados simulados";
+if(Number.isFinite(refreshAt)){
+statusBox.textContent+=(chosenDate===null?" • Próxima tentativa às ":" • Nova consulta a partir de ")+
+new Date(refreshAt).toLocaleTimeString("pt-BR",{timeZone:TIMEZONE});
+}
 
 }finally{
 
+if(scoreRequest===request){
+scoreRequest=null;
 loading=false;
-countdown();
+countdown(refreshAt);
+}
 
 }
 
@@ -771,6 +987,21 @@ loadGames();
 </style>
 
 <script>
+// Preserve names alongside legacy favorite IDs, independently of the selected fixture date.
+const golskyFavoriteTeamNames = new Map();
+try {
+  const saved = JSON.parse(localStorage.getItem("golsky_favoritos_nomes") || "{}");
+  for (const [id, name] of Object.entries(saved || {})) {
+    if (typeof name === "string" && name.trim()) golskyFavoriteTeamNames.set(id, name);
+  }
+} catch(e) {}
+function rememberFavoriteTeam(data) {
+  if (!data || data.id == null || typeof data.name !== "string" || !data.name.trim()) return;
+  const id = String(data.id);
+  if (golskyFavoriteTeamNames.get(id) === data.name) return;
+  golskyFavoriteTeamNames.set(id, data.name);
+  try { localStorage.setItem("golsky_favoritos_nomes", JSON.stringify(Object.fromEntries(golskyFavoriteTeamNames))); } catch(e) {}
+}
 (function(){
 
 const storageKey="golsky_favoritos";
@@ -853,6 +1084,7 @@ team=function(data){
   }
 
   updateStar();
+  if (favoritos.has(id)) rememberFavoriteTeam(data);
 
   star.addEventListener("click",()=>{
 
@@ -860,6 +1092,7 @@ team=function(data){
       favoritos.delete(id);
     }else{
       favoritos.add(id);
+      rememberFavoriteTeam(data);
     }
 
     try{
@@ -1043,6 +1276,17 @@ return ["•","Outro acontecimento"];
 async function getEvents(id){
 
 const old=memory.get(id);
+const game=allGames.find(match=>String(match.fixture.id)===id);
+const eventsAt=Date.parse(game?.golsky?.eventosVerificadosEm);
+const expires=eventsAt+120000;
+if(!game?.golsky?.desatualizado&&Array.isArray(game?.events)&&
+   Date.now()<expires&&eventsAt>=(Date.parse(old?.data?.golsky?.atualizadoEm)||0)){
+return {
+  response:game.events,
+  partidaAtualizada:game,
+  golsky:{atualizadoEm:new Date(eventsAt).toISOString(),proximaConsultaEm:new Date(expires).toISOString()}
+};
+}
 
 if(old&&Date.now()-old.time<old.ttl){
 return old.data;
@@ -1056,24 +1300,28 @@ const task=(async()=>{
 
 try{
 
-const res=await fetch(
+const {response:res,data}=await readGolskyJson(
 "/api/eventos?id="+encodeURIComponent(id),
 {cache:"no-store"}
 );
-
-const data=await res.json();
 
 if(
 !res.ok||
 Object.keys(data.errors||{}).length||
 !Array.isArray(data.response)
 ){
+if (data.golsky?.proximaConsultaEm) {
+const failure={...data,erro:true};
+const retryAt=Date.parse(data.golsky.proximaConsultaEm);
+memory.set(id,{time:Date.now(),ttl:Math.max(4000,(Number.isFinite(retryAt)?retryAt:Date.now()+120000)-Date.now()),data:failure});
+return failure;
+}
 throw new Error("Eventos indisponíveis");
 }
 
 memory.set(id,{
 time:Date.now(),
-ttl:300000,
+ttl:Math.min(300000,Math.max(4000,(Date.parse(data.golsky?.proximaConsultaEm)||Date.now()+120000)-Date.now())),
 data
 });
 
@@ -1128,19 +1376,34 @@ const data=await getEvents(id);
 
 if(token!==sequence||!dialog.open)return;
 
+shownEventsAt=Date.parse(data.golsky?.atualizadoEm)||0;
+shownMatchAt=Date.parse(data.partidaAtualizada?.golsky?.verificadoEm)||0;
 refresh.disabled=false;
 
 listBox.replaceChildren();
 
 if(data.erro){
 
-listBox.textContent=
-"Lances temporariamente indisponíveis. Tente novamente em dois minutos.";
+const retryAt=Date.parse(data.golsky?.proximaConsultaEm);
+const retryLabel=Number.isFinite(retryAt)&&retryAt>Date.now()
+?new Date(retryAt).toLocaleString("pt-BR",{timeZone:TIMEZONE,dateStyle:"short",timeStyle:"short"})
+:null;
+const reason=data.golsky?.provedor?.resultado;
+listBox.textContent=(reason==="limite_homologacao"
+?"Limite diário do ambiente de teste atingido."
+:"Lances temporariamente indisponíveis.")+
+(retryLabel?" Próxima tentativa prevista: "+retryLabel+" (Brasília).":" Tente novamente em dois minutos.");
 
 return;
 
 }
 
+mergeDetail(data);
+if(data.partidaAtualizada){
+const {fixture, goals}=data.partidaAtualizada;
+const label=goals.home==null||goals.away==null?"Placar indisponível":goals.home+" × "+goals.away;
+listBox.append(element("p","",label+" • "+matchStatus(data.partidaAtualizada)[0]));
+}
 if(data.golsky?.desatualizado){
 
 listBox.append(
@@ -1223,9 +1486,14 @@ listBox.append(row);
 
 }
 
+let shownEventsAt=0;
+let shownMatchAt=0;
+
 function openEvents(g){
 
 selected=g;
+shownEventsAt=0;
+shownMatchAt=0;
 
 document.getElementById("event-match")
 .textContent=
@@ -1256,6 +1524,16 @@ const previousRender=renderGames;
 renderGames=function(list){
 
 previousRender(list);
+
+if(dialog.open&&selected){
+const game=allGames.find(match=>match.fixture.id===selected.fixture.id);
+const eventsAt=Date.parse(game?.golsky?.eventosVerificadosEm);
+const matchAt=Date.parse(game?.golsky?.verificadoEm);
+if(!game?.golsky?.desatualizado&&Array.isArray(game?.events)&&Date.now()<eventsAt+120000&&
+   eventsAt>=shownEventsAt&&(eventsAt>shownEventsAt||matchAt>shownMatchAt)){
+showEvents();
+}
+}
 
 document.querySelectorAll(".championship")
 .forEach(section=>{
@@ -1404,23 +1682,24 @@ background:#087c42;
 }
 </style>
 
-<script>
+<script type="module">
+import { GoalTracker } from "./live-match.js";
+
 (function(){
 
-const scores=new Map();
+const goals=new GoalTracker();
 const highlights=new Map();
 
-let initialized=false;
 let lastResponse=null;
 let audio=null;
 let sound=false;
-let onlyFavorites=true;
+let onlyFavorites=false;
 
 try{
 onlyFavorites=
 localStorage.getItem(
 "golsky_goal_favorites"
-)!=="false";
+)==="true";
 }catch(e){}
 
 const controls=element(
@@ -1445,6 +1724,7 @@ modeButton
 
 document.querySelector(".filters")
 .before(controls);
+document.dispatchEvent(new CustomEvent("golsky:controls-ready", {detail:controls}));
 
 const alerts=element("div","");
 alerts.id="goal-alerts";
@@ -1454,6 +1734,7 @@ alerts.setAttribute(
 );
 
 document.body.appendChild(alerts);
+document.dispatchEvent(new CustomEvent("golsky:alerts-ready", {detail:alerts}));
 
 function updateButtons(){
 
@@ -1587,11 +1868,15 @@ return new Set();
 
 }
 
-function notifyGoal(g,teamName){
+function notifyGoal(g,teamName,minute){
 
 const notice=element(
 "div","goal-notice"
 );
+notice.dataset.fixtureId=g.fixture.id;
+notice.dataset.home=g.goals.home;
+notice.dataset.away=g.goals.away;
+notice.dataset.simulado=String(scoreIsSimulated);
 
 notice.append(
 element(
@@ -1612,7 +1897,7 @@ g.teams.home.name+
 
 element(
 "small","",
-"Gol detectado na atualização do placar"
+minute===null?"Gol confirmado nas atualizações do placar":"Gol confirmado • "+minute+" min"
 )
 
 );
@@ -1633,78 +1918,37 @@ playGoal();
 }
 
 function detectGoals(){
+  if(chosenDate!==null||!hasData||lastResponse===allGames)return;
+  lastResponse=allGames;
+  const favorites=getFavorites();
+  const confirmed=new Map();
 
-if(!hasData)return;
-
-if(lastResponse===allGames)return;
-
-lastResponse=allGames;
-
-const favorites=getFavorites();
-
-for(const g of allGames){
-
-const id=String(g.fixture.id);
-
-const home=g.goals.home;
-const away=g.goals.away;
-
-if(home==null||away==null){
-continue;
-}
-
-const previous=scores.get(id);
-
-scores.set(id,{home,away});
-
-if(!initialized||!previous){
-continue;
-}
-
-const code=g.fixture.status.short;
-
-if(
-!liveCodes.includes(code)&&
-!finishedCodes.includes(code)
-){
-continue;
-}
-
-const homeGoal=home>previous.home;
-const awayGoal=away>previous.away;
-
-if(!homeGoal&&!awayGoal){
-continue;
-}
-
-const favoriteMatch=
-favorites.has(
-String(g.teams.home.id)
-)||
-favorites.has(
-String(g.teams.away.id)
-);
-
-if(onlyFavorites&&!favoriteMatch){
-continue;
-}
-
-highlights.set(
-id,Date.now()+15000
-);
-
-if(homeGoal){
-notifyGoal(g,g.teams.home.name);
-}
-
-if(awayGoal){
-notifyGoal(g,g.teams.away.name);
-}
-
-}
-
-initialized=true;
-
+  for(const game of allGames){
+    const at=Date.parse(game.golsky?.verificadoEm) || scoreSnapshotAt;
+    const stale=game.golsky?.verificadoEm
+      ? Boolean(game.golsky.desatualizado)
+      : scoreSnapshotStale;
+    if(!stale&&Date.now()-at<=480000&&Number.isInteger(game.goals?.home)&&Number.isInteger(game.goals?.away)){
+      confirmed.set(String(game.fixture.id),game.goals);
+    }
+    const found=goals.observe(game,{at,stale});
+    if(!found.length)continue;
+    const favorite=[game.teams.home.id,game.teams.away.id].some(id=>favorites.has(String(id)));
+    if(onlyFavorites&&!favorite)continue;
+    highlights.set(String(game.fixture.id),Date.now()+15000);
+    for(const alert of found){
+      notifyGoal(game,game.teams[alert.side===0?"home":"away"].name,alert.minute);
+    }
+  }
+  if(confirmed.size){
+    for(const notice of [...alerts.children]){
+      const score=confirmed.get(notice.dataset.fixtureId);
+      if(score&&(score.home<Number(notice.dataset.home)||score.away<Number(notice.dataset.away))){
+        notice.remove();
+      }
+    }
+    document.dispatchEvent(new CustomEvent("golsky:score-confirmed",{detail:confirmed}));
+  }
 }
 
 function highlightGoals(){
@@ -2008,6 +2252,7 @@ document.getElementById("gol-flash-bar");
 
 const queue=[];
 
+let activeFlash=null;
 let showing=false;
 let timer=null;
 
@@ -2016,7 +2261,7 @@ function nextFlash(){
 if(showing||!queue.length)return;
 
 const item=queue.shift();
-
+activeFlash=item;
 showing=true;
 
 labelBox.textContent=item.test
@@ -2065,6 +2310,7 @@ clearTimeout(timer);
 
 flash.classList.remove("active");
 
+activeFlash=null;
 showing=false;
 
 nextFlash();
@@ -2094,8 +2340,20 @@ closeFlash();
 
 });
 
+document.addEventListener("golsky:score-confirmed",event=>{
+  const invalid=item=>{
+    const score=item&&event.detail.get(item.fixtureId);
+    return score&&(score.home<item.home||score.away<item.away);
+  };
+  for(let i=queue.length-1;i>=0;i--){
+    if(invalid(queue[i]))queue.splice(i,1);
+  }
+  if(invalid(activeFlash))closeFlash();
+});
+
 function readNotice(notice){
 
+if(!notice.isConnected)return;
 const parts=notice.children;
 
 if(parts.length<3)return;
@@ -2140,6 +2398,10 @@ addFlash({
 team:teamName,
 
 score:score,
+fixtureId:notice.dataset.fixtureId,
+home:Number(notice.dataset.home),
+away:Number(notice.dataset.away),
+test:notice.dataset.simulado==="true",
 
 id:teamId,
 
@@ -2151,10 +2413,7 @@ league:found
 
 }
 
-const alerts=
-document.getElementById("goal-alerts");
-
-if(alerts){
+function watchAlerts(alerts){
 
 const observer=new MutationObserver(
 records=>{
@@ -2184,10 +2443,11 @@ childList:true
 
 }
 
-const controls=
-document.querySelector(".goal-controls");
+const existingAlerts=document.getElementById("goal-alerts");
+if(existingAlerts)watchAlerts(existingAlerts);
+else document.addEventListener("golsky:alerts-ready",event=>watchAlerts(event.detail),{once:true});
 
-if(controls){
+function mountTestButton(controls){
 
 const testButton=element(
 "button",
@@ -2220,6 +2480,10 @@ controls.appendChild(testButton);
 
 }
 
+const existingControls=document.querySelector(".goal-controls");
+if(existingControls)mountTestButton(existingControls);
+else document.addEventListener("golsky:controls-ready",event=>mountTestButton(event.detail),{once:true});
+
 })();
 </script>
 
@@ -2236,7 +2500,7 @@ Gols e melhores momentos do futebol mundial.
 </p>
 
 <iframe
-src="https://www.scorebat.com/embed/videopanel/?token=NDIyODczXzE3OTU2OTExOTdfNGEzMmM3OTlhNDE2ZjlmOTczMTYwOTQ1MjFkNmM1OGVjOGE5MzZjMQ==&amp;pref=%7B%22language%22%3A%22pt-br%22%7D"
+data-src="https://www.scorebat.com/embed/videopanel/?token=NDIyODczXzE3OTU2OTExOTdfNGEzMmM3OTlhNDE2ZjlmOTczMTYwOTQ1MjFkNmM1OGVjOGE5MzZjMQ==&amp;pref=%7B%22language%22%3A%22pt-br%22%7D"
 frameborder="0"
 allowfullscreen
 allow="autoplay; fullscreen"
@@ -2248,16 +2512,19 @@ style="display:block;background-color:#111111;border-radius:12px;box-shadow:0 1p
 class="_scorebatEmbeddedPanel_">
 </iframe>
 
-<p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:15px;">
+<p id="scorebat-info" style="font-size:12px;color:#94a3b8;text-align:center;margin-top:15px;">
 Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 </p>
 
 </section>
 
-<script>
-(function(d,w,s,id){
+<script id="scorebat-loader">
+function carregarScoreBat(d = document, w = window, s = "script", id = "scorebat-paneljs"){
+    const painel = d.querySelector("#golsky-tv iframe[data-src]");
+    if (!painel) return;
     var js, fjs = d.getElementsByTagName(s)[0];
     if (d.getElementById(id)) return;
+    painel.src = painel.dataset.src;
     js = d.createElement(s);
     js.id = id;
     js.src = 'https://www.scorebat.com/embed/panelx.js?v=f4fksn';
@@ -2266,7 +2533,7 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
         panelSizing: 'responsive'
     };
     fjs.parentNode.insertBefore(js, fjs);
-})(document, window, 'script', 'scorebat-paneljs');
+}
 </script>
 
 <!-- FIM GOLSKY TV -->
@@ -2313,6 +2580,37 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
 .golsky-video-card:hover {
   background: #304968;
 }
+#gtv-clube-filtro:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+#gtv-clube {
+  min-height: 44px;
+  max-width: 100%;
+  color: #fff;
+  background: #203550;
+  border: 1px solid #6684a2;
+  border-radius: 8px;
+  padding: 0 10px;
+}
+#golsky-central button:focus-visible, #gtv-clube:focus-visible {
+  outline: 2px solid #85f3bc;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  #golsky-central .gtv-btn, #golsky-central .gtv-data-btn {
+    min-height: 44px;
+  }
+}
+.gtv-publicacao {
+  display: block;
+  color: #39e58c;
+  font-size: 12px;
+  margin-top: 8px;
+}
 #golsky-video-player iframe {
   width: 100%;
   aspect-ratio: 16/9;
@@ -2323,20 +2621,27 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
   margin-bottom: 15px;
 }
 #golsky-video-player a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: #4ade80;
 }
 </style>
 
 <section id="golsky-youtube">
-  <h2>⚽ GOLSKY TV</h2>
+  <h2>⚽ GOLSKY TV 14.0</h2>
   <p>Gols e melhores momentos do futebol mundial.</p>
 
   <div id="golsky-video-player"></div>
 
-  <p id="golsky-video-status">
+  <p id="golsky-video-status" role="status">
     Carregando videos...
   </p>
 
+  <label id="gtv-clube-filtro" hidden>
+    Clube do Brasileirão
+    <select id="gtv-clube"><option value="">Todos os clubes</option></select>
+  </label>
   <div id="golsky-video-lista"></div>
 </section>
 
@@ -2347,81 +2652,232 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
   const player = document.getElementById("golsky-video-player");
   const status = document.getElementById("golsky-video-status");
 
-  const tituloJogos = Array.from(
-    document.querySelectorAll("h1,h2,h3")
-  ).find(el =>
-    el.textContent.trim().toLowerCase() === "jogos de hoje"
-  );
+  const tituloJogos = document.getElementById("match-heading");
 
   if (tituloJogos) {
     tituloJogos.before(painel);
   }
 
-  function assistir(video) {
+  let playing = null;
+  let iframeApi;
+  let preconnected = false;
+
+  function prepareConnection(event) {
+    if (preconnected || painel.dataset.simulado === "true" ||
+        !event.target.closest(".golsky-video-card")) return;
+    preconnected = true;
+    const link = document.createElement("link");
+    link.rel = "preconnect";
+    link.href = "https://www.youtube.com";
+    document.head.append(link);
+  }
+
+  lista.addEventListener("pointerover", prepareConnection);
+  lista.addEventListener("focusin", prepareConnection);
+
+  function loadIframeApi() {
+    if (window.YT?.Player) return Promise.resolve(window.YT);
+    if (!iframeApi) {
+      iframeApi = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        const previous = window.onYouTubeIframeAPIReady;
+        let settled = false;
+        const finish = (ready) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(deadline);
+          window.onYouTubeIframeAPIReady = previous;
+          if (ready) resolve(window.YT);
+          else {
+            script.remove();
+            reject(new Error("YouTube IFrame API indisponível"));
+          }
+        };
+        const deadline = setTimeout(() => finish(false), 12000);
+        window.onYouTubeIframeAPIReady = () => {
+          finish(Boolean(window.YT?.Player));
+          if (typeof previous === "function") previous();
+        };
+        script.src = "https://www.youtube.com/iframe_api";
+        script.async = true;
+        script.onerror = () => finish(false);
+        document.head.append(script);
+      }).catch(error => {
+        iframeApi = null;
+        throw error;
+      });
+    }
+    return iframeApi;
+  }
+
+  function closePlayer() {
+    const session = playing;
+    playing = null;
+    if (session) {
+      clearTimeout(session.startTimer);
+      clearTimeout(session.expirationTimer);
+      session.api?.destroy();
+    }
     player.replaceChildren();
+  }
 
-    const iframe = document.createElement("iframe");
+  player.addEventListener("golsky:close-player", closePlayer);
 
-    iframe.src =
-      "https://www.youtube.com/embed/" +
-      video.id + "?autoplay=1";
+  function eligible(video) {
+    return video.simulado === true ||
+      (Number.isFinite(video.verificadoAte) && video.verificadoAte > Date.now());
+  }
 
-    iframe.title = video.titulo;
-    iframe.allowFullscreen = true;
-    iframe.allow =
-      "autoplay; encrypted-media; picture-in-picture; fullscreen";
-    iframe.referrerPolicy =
-      "strict-origin-when-cross-origin";
+  function playbackMessage(code) {
+    switch (code) {
+      case 101:
+      case 150: return "O canal não permite reproduzir este vídeo aqui.";
+      case 100: return "Este vídeo está indisponível ou foi removido.";
+      case 153: return "O YouTube não conseguiu identificar esta página.";
+      case 2:
+      case 5: return "O YouTube não conseguiu iniciar este vídeo.";
+      default: return "A reprodução no player está indisponível.";
+    }
+  }
+
+  function assistir(video) {
+    if (!eligible(video)) return;
+    closePlayer();
+    if (video.simulado) {
+      const mensagem = document.createElement("p");
+      mensagem.textContent = "Vídeo simulado · " + video.titulo;
+      player.append(mensagem);
+      return;
+    }
 
     const titulo = document.createElement("h3");
     titulo.textContent = video.titulo;
-
+    const msg = document.createElement("p");
+    msg.setAttribute("role", "status");
     const link = document.createElement("a");
-    link.href =
-      "https://www.youtube.com/watch?v=" + video.id;
+    link.href = "https://www.youtube.com/watch?v=" + video.id;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = "Assistir no YouTube se necessario";
+    link.textContent = "Assistir no YouTube";
+    player.append(titulo, msg, link);
 
-    player.append(titulo, iframe, link);
+    if (!eligible(video)) {
+      msg.textContent = "A verificação da reprodução interna expirou.";
+      return;
+    }
+
+    const iframe = document.createElement("iframe");
+    const src = new URL("https://www.youtube.com/embed/" + video.id);
+    src.search = new URLSearchParams({
+      autoplay: "1", playsinline: "1", enablejsapi: "1", origin: location.origin,
+    });
+    iframe.src = src;
+    iframe.title = video.titulo;
+    iframe.allowFullscreen = true;
+    iframe.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    iframe.referrerPolicy = "strict-origin-when-cross-origin";
+    msg.textContent = "Carregando player do YouTube…";
+    link.after(iframe);
+
+    const session = { id: video.id };
+    playing = session;
+    const announce = (text) => {
+      if (playing !== session) return;
+      clearTimeout(session.startTimer);
+      msg.textContent = text;
+      msg.hidden = !text;
+    };
+    session.startTimer = setTimeout(() => {
+      announce("O vídeo está demorando. Toque em Reproduzir ou assista no YouTube.");
+    }, 8000);
+    session.expirationTimer = setTimeout(closePlayer, video.verificadoAte - Date.now());
+
+    loadIframeApi().then(YT => {
+      if (playing !== session) return;
+      session.api = new YT.Player(iframe, { events: {
+        onStateChange: event => { if (!session.failed && event.data === 1) announce(""); },
+        onAutoplayBlocked: () => {
+          if (!session.failed) announce("A reprodução automática foi bloqueada. Toque em Reproduzir.");
+        },
+        onError: event => {
+          if (playing !== session) return;
+          session.failed = true;
+          announce(playbackMessage(event.data));
+          session.api?.destroy();
+          session.api = null;
+          iframe.remove();
+        },
+      } });
+    }).catch(() => {
+      announce("Não foi possível verificar o player. Você pode tentar reproduzir ou abrir no YouTube.");
+    });
 
     player.scrollIntoView({
-      behavior: "smooth",
-      block: "center"
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      block: "center",
     });
   }
 
+  let carregando = false;
+  let refreshTimer;
+  let retryAt = 0;
   async function carregarVideos() {
+    if (carregando || document.hidden) return;
+    carregando = true;
+    let interval = 1800000;
     try {
-      const resposta = await fetch("/api/videos");
+      const { response: resposta, data: dados } = await readGolskyJson("/api/videos");
 
+      if (resposta.status === 202 && dados.atualizando) {
+        status.hidden = false;
+        status.textContent = "Verificando os vídeos do catálogo…";
+        const seconds = Number(resposta.headers.get("Retry-After"));
+        interval = Number.isFinite(seconds) && seconds >= 15 ? seconds * 1000 : 15000;
+        return;
+      }
       if (!resposta.ok) {
-        throw new Error("Falha na API");
+        throw new Error(dados.erro || "Vídeos temporariamente indisponíveis.", { cause: "api" });
       }
 
-      const dados = await resposta.json();
-
       const videos = (dados.videos || []).filter(
-        video => /^[a-zA-Z0-9_-]{11}$/.test(video.id)
+        video => /^[a-zA-Z0-9_-]{11}$/.test(video.id) && eligible(video)
       );
 
+      if (playing && !videos.some(video => video.id === playing.id)) closePlayer();
+      for (const video of videos) {
+        if (!video.simulado) interval = Math.min(interval, Math.max(10000, video.verificadoAte - Date.now()));
+      }
+
+      const selector = document.getElementById("gtv-clube");
+      const previousClub = selector.value;
+      selector.replaceChildren(new Option("Todos os clubes", ""));
+      for (const club of dados.clubesBrasileirao ?? []) selector.add(new Option(club, club));
+      if ([...selector.options].some(option => option.value === previousClub)) selector.value = previousClub;
+      document.getElementById("gtv-clube-filtro").hidden = selector.options.length <= 1;
       lista.replaceChildren();
 
-      status.textContent = videos.length
-        ? videos.length + " videos disponiveis"
-        : "Nenhum video disponivel no momento.";
+      painel.dataset.simulado = String(Boolean(dados.simulado));
+      status.textContent = dados.simulado
+        ? "Modo simulado · " + videos.length + " vídeos de exemplo"
+        : videos.length
+          ? videos.length + " vídeos disponíveis"
+          : "Nenhum vídeo disponível no momento.";
 
       videos.forEach(video => {
         const card = document.createElement("button");
         card.type = "button";
         card.className = "golsky-video-card";
 
-        const imagem = document.createElement("img");
-        imagem.src =
-          "https://i.ytimg.com/vi/" +
-          video.id + "/hqdefault.jpg";
-        imagem.loading = "lazy";
-        imagem.alt = video.titulo;
+        if (!video.simulado) {
+          const imagem = document.createElement("img");
+          imagem.src = "https://i.ytimg.com/vi/" + video.id + "/hqdefault.jpg";
+          imagem.loading = "lazy";
+          imagem.alt = "";
+          card.append(imagem);
+        }
+        if (video.campeonato) card.dataset.campeonato = video.campeonato;
+        if (video.canalCatalogo) card.dataset.canal = video.canalCatalogo;
+        card.dataset.clubes = (video.clubes ?? []).join("|");
 
         const titulo = document.createElement("strong");
         titulo.textContent = video.titulo;
@@ -2429,22 +2885,42 @@ Videos disponibilizados pelo ScoreBat, conforme disponibilidade.
         const canal = document.createElement("p");
         canal.textContent = video.canal;
 
-        card.append(imagem, titulo, canal);
+        card.append(titulo, canal);
+        if (video.publicadoEm) {
+          const publicado = document.createElement("time");
+          publicado.className = "gtv-publicacao";
+          publicado.dateTime = video.publicadoEm;
+          publicado.textContent = "Publicado em " + new Date(video.publicadoEm).toLocaleString("pt-BR", {
+            timeZone: "America/Sao_Paulo",
+            day: "2-digit", month: "2-digit", year: "numeric",
+            hour: "2-digit", minute: "2-digit"
+          });
+          card.append(publicado);
+        }
 
         card.onclick = () => assistir(video);
 
         lista.appendChild(card);
       });
 
-    } catch (erro) {
-      status.textContent =
-        "Videos temporariamente indisponiveis.";
+    } catch (error) {
+      closePlayer();
+      lista.replaceChildren();
+      status.hidden = false;
+      status.textContent = error.cause === "api" ? error.message : "Vídeos temporariamente indisponíveis.";
+      interval = 60000;
+    } finally {
+      carregando = false;
+      retryAt = Date.now() + interval;
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(carregarVideos, interval);
     }
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() >= retryAt) carregarVideos();
+  });
   carregarVideos();
-
-  setInterval(carregarVideos, 1800000);
 })();
 </script>
 <!-- FIM GOLSKY TV YOUTUBE -->
@@ -2517,7 +2993,7 @@ const central=document.createElement("div");
 central.id="golsky-central";
 
 central.innerHTML=`
-<h2 translate="no">⚽ GOLSKY TV</h2>
+<h2 translate="no">⚽ GOLSKY TV 14.0</h2>
 <p>O mundo do futebol em um só lugar</p>
 
 <div class="gtv-menu">
@@ -2559,7 +3035,7 @@ const knownTeams={
   "529":["Barcelona","FC Barcelona","Barça"],
   "541":["Real Madrid"],
   "127":["Flamengo"],
-  "121":["Palmeiras"],
+  "121":["Palmeiras","SE Palmeiras","Sociedade Esportiva Palmeiras"],
   "131":["Corinthians"],
   "126":["São Paulo","Sao Paulo"],
   "133":["Santos"],
@@ -2580,42 +3056,38 @@ function clean(text){
 }
 
 function favoriteNames(){
-
   let ids=[];
-
-  try{
-    ids=JSON.parse(
-      localStorage.getItem("golsky_favoritos")||"[]"
-    ).map(String);
+  try {
+    const saved=JSON.parse(localStorage.getItem("golsky_favoritos")||"[]");
+    if(Array.isArray(saved)) ids=saved.map(String);
   }catch(e){}
-
   const names=new Set();
-
-  ids.forEach(id=>{
-    (knownTeams[id]||[]).forEach(name=>{
-      names.add(clean(name));
-    });
-  });
-
+  const selected=new Set(ids);
   if(typeof allGames!=="undefined"){
-
-    allGames.forEach(game=>{
-
-      [game.teams.home,game.teams.away]
-      .forEach(team=>{
-
-        if(ids.includes(String(team.id))){
-          names.add(clean(team.name));
-        }
-
-      });
-
-    });
-
+    for(const game of allGames){
+      for(const team of [game.teams?.home,game.teams?.away]){
+        if(team && selected.has(String(team.id))) rememberFavoriteTeam(team);
+      }
+    }
   }
-
+  for(const id of ids){
+    const savedName=golskyFavoriteTeamNames.get(id);
+    if(savedName) names.add(clean(savedName));
+    const aliases=knownTeams[id]||[];
+    if(!savedName) aliases.forEach(name=>names.add(clean(name)));
+    else for(const group of Object.values(knownTeams)){
+      if(group.some(alias=>clean(alias)===clean(savedName))) group.forEach(name=>names.add(clean(name)));
+    }
+  }
   return [...names].filter(Boolean);
+}
 
+function favoriteVideoMatches(card,names){
+  const clubs=(card.dataset.clubes||"").split("|").map(clean).filter(Boolean);
+  const fields=[card.querySelector("strong")?.textContent,card.dataset.canal,card.querySelector("p")?.textContent].map(clean);
+  return names.some(name=>clubs.includes(name)||fields.some(field=>
+    (" "+field+" ").includes(" "+name+" ")
+  ));
 }
 
 function update(){
@@ -2635,6 +3107,7 @@ function update(){
 
   if(mode==="highlights"){
 
+    if(typeof carregarScoreBat==="function") carregarScoreBat();
     info.textContent=
     "Melhores momentos do futebol mundial — ScoreBat.";
 
@@ -2643,24 +3116,18 @@ function update(){
   }
 
   const names=favoriteNames();
+  const clube=document.getElementById("gtv-clube").value;
 
   let total=0;
 
   lista.querySelectorAll(".golsky-video-card")
   .forEach(card=>{
 
-    const title=clean(
-      card.querySelector("strong")?.textContent
-    );
+    const match=mode==="all"||favoriteVideoMatches(card,names);
+    const clubeMatch=!clube||card.dataset.clubes?.split("|").includes(clube);
+    card.hidden=!match||!clubeMatch;
 
-    const match=mode==="all"||
-      names.some(name=>
-        (" "+title+" ").includes(" "+name+" ")
-      );
-
-    card.hidden=!match;
-
-    if(match)total++;
+    if(!card.hidden)total++;
 
   });
 
@@ -2668,7 +3135,7 @@ function update(){
 
     info.textContent=total
     ?total+" vídeos relacionados aos seus favoritos."
-    :"Nenhum vídeo dos seus favoritos encontrado no catálogo atual.";
+    :names.length?"Nenhum vídeo dos seus favoritos encontrado no catálogo atual.":"Nenhum time favorito identificado neste navegador. Marque a estrela do seu time nos jogos abaixo.";
 
   }else{
 
@@ -2678,7 +3145,7 @@ function update(){
   }
 
   if(status){
-    status.hidden=lista.children.length>0;
+    status.hidden=youtube.dataset.simulado!=="true"&&lista.children.length>0;
   }
 
 }
@@ -2689,13 +3156,20 @@ central.querySelectorAll(".gtv-btn")
   btn.onclick=()=>{
 
     mode=btn.dataset.mode;
+    if(mode==="favorites") document.getElementById("gtv-clube").value="";
 
-    player.replaceChildren();
+    player.dispatchEvent(new Event("golsky:close-player"));
 
     update();
 
   };
 
+});
+
+document.getElementById("gtv-clube").addEventListener("change",()=>{
+  if(document.getElementById("gtv-clube").value)mode="all";
+  player.dispatchEvent(new Event("golsky:close-player"));
+  update();
 });
 
 const observer=new MutationObserver(update);
@@ -2721,80 +3195,6 @@ update();
 
 <!-- FIM CENTRAL GOLSKY TV 10.0 -->
 
-
-<!-- GOLSKY TV - DATAS DOS VIDEOS -->
-<script>
-(function(){
-
-const lista=document.getElementById("golsky-video-lista");
-if(!lista)return;
-
-let datas=new Map();
-
-function mostrarDatas(){
-
-lista.querySelectorAll(".golsky-video-card").forEach(card=>{
-
-const img=card.querySelector("img");
-if(!img)return;
-
-const id=img.src.split("/vi/")[1]?.split("/")[0];
-const data=datas.get(id);
-
-if(!data)return;
-
-let campo=card.querySelector(".gtv-publicacao");
-
-if(!campo){
-campo=document.createElement("div");
-campo.className="gtv-publicacao";
-campo.style.color="#39e58c";
-campo.style.fontSize="12px";
-campo.style.marginTop="8px";
-card.appendChild(campo);
-}
-
-campo.textContent="📅 Publicado em "+
-new Date(data).toLocaleString("pt-BR",{
-timeZone:"America/Sao_Paulo",
-day:"2-digit",
-month:"2-digit",
-year:"numeric",
-hour:"2-digit",
-minute:"2-digit"
-});
-
-});
-
-}
-
-async function atualizarDatas(){
-
-try{
-
-const resposta=await fetch("/api/videos");
-const dados=await resposta.json();
-
-datas=new Map(
-(dados.videos||[]).filter(v=>v.publicadoEm)
-.map(v=>[v.id,v.publicadoEm])
-);
-
-mostrarDatas();
-
-}catch(e){}
-
-}
-
-const observer=new MutationObserver(mostrarDatas);
-observer.observe(lista,{childList:true});
-
-atualizarDatas();
-setInterval(atualizarDatas,1800000);
-
-})();
-</script>
-<!-- FIM GOLSKY TV - DATAS DOS VIDEOS -->
 
 <!-- GOLSKY TV 11.0 - CALENDARIO -->
 <style>
@@ -3171,7 +3571,7 @@ const ligas = [
  /\b(sul americana|sudamericana)\b/],
 
 ["champions","🇪🇺 Champions League",false,
- /\b(champions league|ucl|liga dos campeoes)\b/],
+ /\b(champions league|champions|ucl|liga dos campeoes)\b/],
 
 ["europa","🇪🇺 Europa League",false,
  /\beuropa league\b/],
@@ -3197,7 +3597,7 @@ const ligas = [
 ];
 
 const clubesBrasil =
-/\b(flamengo|palmeiras|corinthians|santos|mirassol|coritiba|cruzeiro|vasco|botafogo|fluminense|sao paulo|gremio|internacional|bahia|fortaleza|ceara|vitoria|chapecoense|bragantino|sport recife|atletico mineiro|atletico mg|athletico paranaense|remo|paysandu|goias|ponte preta|guarani|juventude|cuiaba|novorizontino|avai|criciuma|operario|america mg|vila nova|atletico go)\b/;
+/\b(flamengo|palmeiras|corinthians|santos|mirassol|coritiba|cruzeiro|vasco|botafogo|fluminense|sao paulo|gremio|internacional|bahia|fortaleza|ceara|chapecoense|bragantino|sport recife|atletico mineiro|atletico mg|athletico paranaense|remo|paysandu|goias|ponte preta|guarani|juventude|cuiaba|novorizontino|avai|criciuma|operario|america mg|vila nova|atletico go)\b/;
 
 function limpar(texto){
 
@@ -3212,6 +3612,9 @@ return String(texto||"")
 
 function classificar(card){
 
+const campeonato = ligas.find(liga => liga[0] === card.dataset.campeonato);
+if(campeonato) return campeonato;
+
 const titulo = limpar(
 card.querySelector("strong")?.textContent
 );
@@ -3222,12 +3625,14 @@ card.querySelector("p")?.textContent
 
 const brasileiro =
 clubesBrasil.test(titulo) ||
-clubesBrasil.test(canal);
+clubesBrasil.test(canal) ||
+card.dataset.clubes?.split("|").includes("Vitória");
 
 const texto = titulo+" "+canal;
 
 for(const liga of ligas){
 
+if(liga[0]==="champions" && /\b(concacaf|afc|caf|ofc|feminina|feminino|women|uwcl|youth league|sub ?\d{2})\b/.test(texto))continue;
 if(!liga[3].test(texto))continue;
 
 if(liga[0]==="a" &&
@@ -3476,3 +3881,4 @@ organizar();
 <!-- FIM GOLSKY TV 13.0 -->
 </body>
 </html>
+
